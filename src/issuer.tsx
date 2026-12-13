@@ -187,10 +187,14 @@ export function Issuer({ onSessionChange }: { onSessionChange?: (signedIn: boole
           form.reset()
         })
       }}>
-        <p className="text-sm text-[#3d6155]">Approve a Cognito user to issue certificates on behalf of an organization.</p>
+        <p className="text-sm text-[#3d6155]">Create or approve an issuer account for an organization.</p>
         <label className="label block">Organization ID<input name="organizationId" className="field" placeholder="northlight-learning" required maxLength={60} disabled={pending} /></label>
         <label className="label block">Organization name<input name="name" className="field" required maxLength={80} disabled={pending} /></label>
-        <label className="label block">Cognito user subject<input name="subject" className="field" required maxLength={36} disabled={pending} /></label>
+        {cloudMode ? <>
+          <label className="label block">Issuer email<input name="email" type="email" className="field" required disabled={pending} /></label>
+          <label className="label block">Issuer password<input name="password" type="password" className="field" required minLength={12} maxLength={128} disabled={pending} /></label>
+          <p className="text-xs text-[#3d6155]">Minimum 12 characters with uppercase, lowercase, number, and symbol.</p>
+        </> : <label className="label block">Cognito user subject<input name="subject" className="field" required maxLength={36} disabled={pending} /></label>}
         <Button type="submit" label="Approve issuer" variant="primary" isDisabled={pending} />
         {error && <p role="alert">{error}</p>}
         {notice && <p role="status">{notice}</p>}

@@ -251,6 +251,9 @@ Resources:
       Policies:
         - Statement:
             - Effect: Allow
+              Action: [cognito-idp:AdminCreateUser, cognito-idp:AdminSetUserPassword, cognito-idp:AdminGetUser]
+              Resource: !GetAtt IssuerPool.Arn
+            - Effect: Allow
               Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:BatchGetItem]
               Resource: !GetAtt Records.Arn
             - Effect: Allow

@@ -6,6 +6,7 @@ import { SendMessageBatchCommand, SQSClient } from '@aws-sdk/client-sqs'
 import type { SendMessageBatchCommandOutput } from '@aws-sdk/client-sqs'
 import { BedrockRuntimeClient, ConverseCommand } from '@aws-sdk/client-bedrock-runtime'
 import type { ConverseCommandOutput } from '@aws-sdk/client-bedrock-runtime'
+import { AdminCreateUserCommand, AdminGetUserCommand, AdminSetUserPasswordCommand, CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-provider'
 import { CognitoJwtVerifier } from 'aws-jwt-verify'
 import { maxPdfBytes } from './issuance.ts'
 import { InvalidInput } from './templates.ts'
@@ -135,5 +136,45 @@ export function bedrockDraft(
     } catch {
       throw new InvalidInput('The model returned an invalid draft. Try a shorter request or use the gallery.')
     }
+  }
+}
+
+export function cognitoAdmin(
+  userPoolId: string,
+  client = new CognitoIdentityProviderClient({}),
+): (email: string, password: string) => Promise<string> {
+  return async (email, password) => {
+    let attributes: Array<{ Name?: string; Value?: string }> | undefined
+    try {
+      const created = await client.send(new AdminCreateUserCommand({
+        UserPoolId: userPoolId,
+        Username: email,
+        UserAttributes: [{ Name: 'email', Value: email }, { Name: 'email_verified', Value: 'true' }],
+        MessageAction: 'SUPPRESS',
+      }))
+      attributes = created.User?.Attributes
+    } catch (error) {
+      if (error instanceof Error && error.name === 'UsernameExistsException') {
+        const existing = await client.send(new AdminGetUserCommand({ UserPoolId: userPoolId, Username: email }))
+        attributes = existing.UserAttributes
+      } else if (error instanceof Error && (error.name === 'InvalidParameterException' || error.name === 'InvalidPasswordException')) {
+        throw new InvalidInput(error.message)
+      } else {
+        throw error
+      }
+    }
+    try {
+      await client.send(new AdminSetUserPasswordCommand({
+        UserPoolId: userPoolId, Username: email, Password: password, Permanent: true,
+      }))
+    } catch (error) {
+      if (error instanceof Error && (error.name === 'InvalidPasswordException' || error.name === 'InvalidParameterException')) {
+        throw new InvalidInput(error.message)
+      }
+      throw error
+    }
+    const sub = attributes?.find(attr => attr.Name === 'sub')?.Value
+    if (!sub) throw new Error('Cognito user did not return a subject.')
+    return sub
   }
 }

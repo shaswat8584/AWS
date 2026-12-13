@@ -5,7 +5,7 @@ import type {
 } from 'aws-lambda'
 import { createApp } from './app.ts'
 import { createAwsStore } from './aws-store.ts'
-import { activeActor, bedrockDraft, cognitoIssuer, kmsSigning, queuePublisher, remoteRenderer } from './aws-services.ts'
+import { activeActor, bedrockDraft, cognitoAdmin, cognitoIssuer, kmsSigning, queuePublisher, remoteRenderer } from './aws-services.ts'
 import { createIssuer } from './issuance.ts'
 import { createBulk } from './bulk.ts'
 
@@ -41,6 +41,7 @@ export async function apiHandler(event: APIGatewayProxyEventV2, context: Context
           userPoolId: required(CERTIFY_USER_POOL_ID, 'CERTIFY_USER_POOL_ID'),
           clientId: required(CERTIFY_CLIENT_ID, 'CERTIFY_CLIENT_ID'),
         }),
+        createIssuerUser: cognitoAdmin(required(CERTIFY_USER_POOL_ID, 'CERTIFY_USER_POOL_ID')),
         render: remoteRenderer(CERTIFY_RENDERER), publish: queuePublisher(CERTIFY_QUEUE_URL),
         generateTemplate: bedrockDraft(CERTIFY_MODEL_ID), ...signing(),
       }),

@@ -77,6 +77,10 @@ test('single issuance, PDF verification, and revocation', { timeout: 100_000 }, 
     render: (doc, url, template) => doc.eventName === 'Force renderer failure'
       ? Promise.reject(new Error('Synthetic renderer failure')) : renderPdf(doc, url, browser, template),
     generateTemplate: async () => ({ name: 'Invalid model output', html: '<script></script>', css: '' }),
+    createIssuerUser: async (email) => {
+      assert.equal(email, 'issuer@southwind.example')
+      return 'f1111111-2222-4333-8444-555555555555'
+    },
   })
   server = app.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -195,6 +199,14 @@ test('single issuance, PDF verification, and revocation', { timeout: 100_000 }, 
       body: JSON.stringify({ status: 'inactive' }),
     })).status, 403)
     assert.equal((await post('/admin/issuers', 'administrator', { ...approval, organizationId: 'other-org' })).status, 409)
+    assert.equal((await post('/admin/issuers', 'administrator', {
+      organizationId: 'southwind', name: 'Southwind Academy', email: 'issuer@southwind.example', password: 'short',
+    })).status, 400)
+    const emailRes = await post('/admin/issuers', 'administrator', {
+      organizationId: 'southwind', name: 'Southwind Academy', email: 'Issuer@Southwind.Example', password: 'ValidPassword123!',
+    })
+    assert.equal(emailRes.status, 201)
+    assert.equal((await emailRes.json()).subject, 'f1111111-2222-4333-8444-555555555555')
   })
 
   await t.test('template versions, preview validation, and CSV job retries', async () => {
@@ -277,7 +289,7 @@ test('single issuance, PDF verification, and revocation', { timeout: 100_000 }, 
     const page = await chromium.newPage()
     const origin = vite.resolvedUrls?.local[0]
     assert.ok(origin)
-    await page.goto(origin)
+    await page.goto(new URL('/workspace', origin).href)
     await page.locator('input[name="token"]').fill('north')
     await page.locator('button ::-p-text(Sign in)').click()
     await page.locator('button ::-p-text(Template studio)').click()

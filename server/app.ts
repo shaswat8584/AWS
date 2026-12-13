@@ -57,6 +57,7 @@ interface AppOptions {
   resolveActor?: ActorResolver
   publish?: PublishJobs
   generateTemplate?: (prompt: string) => Awaitable<unknown>
+  createIssuerUser?: (email: string, password: string) => Promise<string>
   localWorker?: boolean
   singleIssuance?: boolean
   signPdf?: SignPdf
@@ -64,7 +65,7 @@ interface AppOptions {
 }
 
 export function createApp({ store, actors, keys, render, publicOrigin, resolveActor, publish,
-  generateTemplate, localWorker = false, singleIssuance = true,
+  generateTemplate, createIssuerUser, localWorker = false, singleIssuance = true,
   signPdf = pdf => {
     if (!keys) throw new Error('Missing local signing key.')
     return { signature: sign('sha256', pdf, keys.privateKey).toString('base64') }
@@ -124,16 +125,25 @@ export function createApp({ store, actors, keys, render, publicOrigin, resolveAc
   app.post('/admin/issuers', authenticate, async (req, res) => {
     const actor = currentActor(req)
     if (actor.role !== 'platform-admin') return fail(res, 403, 'Platform administrator access is required.')
-    const { organizationId, name, subject } = inputRecord(req.body)
+    const { organizationId, name, subject, email, password } = inputRecord(req.body)
     if (typeof organizationId !== 'string' || !/^[a-z0-9][a-z0-9-]{1,59}$/.test(organizationId) ||
-      typeof name !== 'string' || !name.trim() || name.trim().length > 80 ||
-      typeof subject !== 'string' || !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(subject)) {
-      throw new InvalidInput('Enter an organization slug, display name, and Cognito user subject.')
+      typeof name !== 'string' || !name.trim() || name.trim().length > 80) {
+      throw new InvalidInput('Enter an organization slug and display name.')
     }
-    if (!await store.approveIssuer(organizationId, name.trim(), subject, actor.id)) {
+    let resolvedSubject: string
+    if (typeof subject === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(subject)) {
+      resolvedSubject = subject
+    } else if (typeof email === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) &&
+      typeof password === 'string' && password.length >= 12 && password.length <= 128) {
+      if (!createIssuerUser) return fail(res, 503, 'Cognito user creation is unavailable in local mode.')
+      resolvedSubject = await createIssuerUser(email.trim().toLowerCase(), password)
+    } else {
+      throw new InvalidInput('Enter an issuer email and password (12+ characters), or a Cognito user subject.')
+    }
+    if (!await store.approveIssuer(organizationId, name.trim(), resolvedSubject, actor.id)) {
       return fail(res, 409, 'That subject or organization already has different approval details.')
     }
-    return res.status(201).json({ organizationId, name: name.trim(), subject, status: 'active' })
+    return res.status(201).json({ organizationId, name: name.trim(), subject: resolvedSubject, status: 'active' })
   })
   app.patch('/admin/issuers/:subject', authenticate, async (req, res) => {
     const actor = currentActor(req)
