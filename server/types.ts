@@ -109,12 +109,21 @@ export interface IssueResult {
   created: boolean
 }
 
+export interface ApprovedIssuer {
+  organizationId: string
+  name: string
+  subject: string
+  status: 'active' | 'inactive'
+  approvedAt?: string
+}
+
 export interface CertifyStore {
   get(id: string): Awaitable<Missing<DocumentRow>>
   list(org: string): Awaitable<DocumentRow[]>
   audit(id: string): Awaitable<AuditEvent[]>
   findRequest(org: string, key: string): Awaitable<Missing<DocumentRow>>
   approveIssuer(organizationId: string, name: string, subject: string, actorId: string): Awaitable<boolean>
+  listIssuers(actorId: string): Awaitable<ApprovedIssuer[]>
   templates(org: string): Awaitable<Template[]>
   template(org: string, id: string, version?: number): Awaitable<Missing<Template>>
   saveTemplate(org: string, template: Omit<Template, 'version'>, baseVersion: number): Awaitable<Missing<Template>>

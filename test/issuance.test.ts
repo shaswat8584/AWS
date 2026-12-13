@@ -169,8 +169,12 @@ test('single issuance, PDF verification, and revocation', { timeout: 100_000 }, 
       organizationId: 'northlight', name: 'Northlight Learning', subject: 'e887c151-1016-4129-9251-c421bab64223',
     }
     assert.equal((await post('/admin/issuers', 'north', approval)).status, 403)
+    assert.equal((await call('/admin/issuers', authorized('north'))).status, 403)
     assert.equal((await call('/documents', authorized('administrator'))).status, 403)
     assert.equal((await post('/admin/issuers', 'administrator', approval)).status, 201)
+    const listed = await call('/admin/issuers', authorized('administrator'))
+    assert.equal(listed.status, 200)
+    assert.deepEqual(await listed.json(), [{ ...approval, status: 'active' }])
     assert.equal((await post('/admin/issuers', 'administrator', { ...approval, organizationId: 'other-org' })).status, 409)
   })
 

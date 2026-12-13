@@ -110,6 +110,7 @@ export function createAwsStore({
             ExpressionAttributeValues: { ':name': name, ':verified': true, ':actor': actorId },
           } },
           put({ ...member, organizationId, role: 'issuer', status: 'active', approvedBy: actorId, approvedAt: timestamp }),
+          put({ pk: 'ADMIN#' + actorId, sk: 'ISSUER#' + subject, organizationId, name, subject, status: 'active', approvedAt: timestamp }),
         ])
         return true
       } catch (error) {
@@ -122,6 +123,12 @@ export function createAwsStore({
         if (priorOrg || priorMember) return false
         throw error
       }
+    },
+    async listIssuers(actorId) {
+      const rows = await query<import('./types.ts').ApprovedIssuer>('ADMIN#' + actorId, 'ISSUER#', 100)
+      return rows.map(({ organizationId, name, subject, status, approvedAt }) => ({
+        organizationId, name, subject, status, approvedAt,
+      }))
     },
     async list(org) {
       const references = await query<{ id: string }>(orgKey(org), 'DOC#', 100, true)

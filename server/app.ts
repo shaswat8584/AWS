@@ -116,6 +116,11 @@ export function createApp({ store, actors, keys, render, publicOrigin, resolveAc
     const actor = currentActor(req)
     res.json(actor.role === 'platform-admin' ? { role: actor.role } : { issuer: actor.issuer, role: actor.role ?? 'issuer' })
   })
+  app.get('/admin/issuers', authenticate, async (req, res) => {
+    const actor = currentActor(req)
+    if (actor.role !== 'platform-admin') return fail(res, 403, 'Platform administrator access is required.')
+    res.json(await store.listIssuers(actor.id))
+  })
   app.post('/admin/issuers', authenticate, async (req, res) => {
     const actor = currentActor(req)
     if (actor.role !== 'platform-admin') return fail(res, 403, 'Platform administrator access is required.')
@@ -128,7 +133,7 @@ export function createApp({ store, actors, keys, render, publicOrigin, resolveAc
     if (!await store.approveIssuer(organizationId, name.trim(), subject, actor.id)) {
       return fail(res, 409, 'That subject or organization already has different approval details.')
     }
-    return res.status(201).json({ organizationId, name: name.trim(), subject })
+    return res.status(201).json({ organizationId, name: name.trim(), subject, status: 'active' })
   })
   app.get('/templates', authorize, async (req: Request, res: Response) => {
     res.json([...gallery, ...await store.templates(currentIssuer(req).organizationId)])

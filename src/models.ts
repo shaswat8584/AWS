@@ -1,5 +1,5 @@
-import type { AuditEvent, BatchJob, Template } from '../server/types.ts'
-export type { Template, TemplateDraft } from '../server/types.ts'
+import type { ApprovedIssuer, AuditEvent, BatchJob, Template } from '../server/types.ts'
+export type { ApprovedIssuer, Template, TemplateDraft } from '../server/types.ts'
 
 export function templateKey(template: Template) {
   return `${template.templateId}:${template.version}`

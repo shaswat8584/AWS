@@ -76,6 +76,11 @@ export function openStore(path: string) {
         return true
       })
     },
+    listIssuers(actorId) {
+      return db.prepare(
+        "SELECT organization_id AS organizationId, name, subject, 'active' AS status FROM approved_issuers WHERE approved_by = ? ORDER BY rowid DESC",
+      ).all(actorId) as unknown as import('./types.ts').ApprovedIssuer[]
+    },
     templates(org) {
       return db.prepare('SELECT body FROM templates WHERE organization_id = ? ORDER BY version DESC').all(org)
         .map(row => storedJson<Template>(row.body))

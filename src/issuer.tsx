@@ -4,7 +4,7 @@ import { Button } from '@astryxdesign/core/Button'
 import { Divider } from '@astryxdesign/core/Divider'
 import { errorMessage, formText, read, request } from './api.ts'
 import { cloudMode, cloudToken, signInCloud, signOutCloud } from './auth.ts'
-import { templateKey, type Actor, type AuditRow, type IssuedCertificate, type Session, type Template } from './models.ts'
+import { templateKey, type Actor, type ApprovedIssuer, type AuditRow, type IssuedCertificate, type Session, type Template } from './models.ts'
 
 const Studio = lazy(() => import('./studio.tsx'))
 const Bulk = lazy(() => import('./bulk.tsx'))
@@ -43,6 +43,7 @@ function CertificateEntry({ document, audit, pending, act }: CertificateEntryPro
 
 export function Issuer() {
   const [session, setSession] = useState<Session | null>(null)
+  const [issuers, setIssuers] = useState<ApprovedIssuer[]>([])
   const [documents, setDocuments] = useState<IssuedCertificate[]>([])
   const [audit, setAudit] = useState<Audit | null>(null)
   const [pending, setPending] = useState(false)
@@ -66,6 +67,8 @@ export function Issuer() {
       ])
       setDocuments(issued)
       setTemplates(gallery)
+    } else {
+      setIssuers(await read<ApprovedIssuer[]>('/admin/issuers', { token }))
     }
     setSession({ ...actor, token })
   }, [])
@@ -168,24 +171,40 @@ export function Issuer() {
 
   if (session?.role === 'platform-admin') return <>
     <h1 className="display mb-6 text-5xl sm:text-6xl">Issuer approvals</h1>
-    <form className="panel max-w-xl space-y-4" onSubmit={event => {
-      event.preventDefault()
-      const form = event.currentTarget
-      const body = Object.fromEntries(new FormData(form))
-      run(async () => {
-        await read('/admin/issuers', { token: session.token, method: 'POST', body })
-        setNotice('Issuer approved.')
-        form.reset()
-      })
-    }}>
-      <p className="text-sm text-[#3d6155]">Approve a Cognito user to issue certificates on behalf of an organization.</p>
-      <label className="label block">Organization ID<input name="organizationId" className="field" placeholder="northlight-learning" required maxLength={60} disabled={pending} /></label>
-      <label className="label block">Organization name<input name="name" className="field" required maxLength={80} disabled={pending} /></label>
-      <label className="label block">Cognito user subject<input name="subject" className="field" required maxLength={36} disabled={pending} /></label>
-      <Button type="submit" label="Approve issuer" variant="primary" isDisabled={pending} />
-      {error && <p role="alert">{error}</p>}
-      {notice && <p role="status">{notice}</p>}
-    </form>
+    <div className="grid gap-8 lg:grid-cols-2 lg:items-start">
+      <form className="panel space-y-4" onSubmit={event => {
+        event.preventDefault()
+        const form = event.currentTarget
+        const body = Object.fromEntries(new FormData(form))
+        run(async () => {
+          const created = await read<ApprovedIssuer>('/admin/issuers', { token: session.token, method: 'POST', body })
+          setIssuers(items => items.some(item => item.subject === created.subject) ? items : [created, ...items])
+          setNotice('Issuer approved.')
+          form.reset()
+        })
+      }}>
+        <p className="text-sm text-[#3d6155]">Approve a Cognito user to issue certificates on behalf of an organization.</p>
+        <label className="label block">Organization ID<input name="organizationId" className="field" placeholder="northlight-learning" required maxLength={60} disabled={pending} /></label>
+        <label className="label block">Organization name<input name="name" className="field" required maxLength={80} disabled={pending} /></label>
+        <label className="label block">Cognito user subject<input name="subject" className="field" required maxLength={36} disabled={pending} /></label>
+        <Button type="submit" label="Approve issuer" variant="primary" isDisabled={pending} />
+        {error && <p role="alert">{error}</p>}
+        {notice && <p role="status">{notice}</p>}
+      </form>
+      <section className="panel space-y-4" aria-label="Approved issuers">
+        <h2 className="text-xl font-semibold">Approved issuers</h2>
+        {issuers.length === 0 ? <p className="text-sm text-[#3d6155]">No issuers approved yet.</p> : <ul className="divide-y divide-[#e4e6dc]">
+          {issuers.map(issuer => <li key={issuer.subject} className="py-3 first:pt-0 last:pb-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-[#102e26]">{issuer.name}</span>
+              <Badge variant={issuer.status === 'active' ? 'success' : 'warning'} label={issuer.status} />
+            </div>
+            <p className="mt-1 font-mono text-xs text-[#3d6155]">{issuer.organizationId}</p>
+            <p className="mt-0.5 break-all font-mono text-xs text-[#3d6155]">{issuer.subject}</p>
+          </li>)}
+        </ul>}
+      </section>
+    </div>
     <button type="button" className="mt-4 text-sm underline" onClick={() => cloudMode ? run(signOutCloud) : setSession(null)}>Sign out</button>
   </>
 
