@@ -1,0 +1,392 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Certify certificate issuance and verification
+
+Parameters:
+  PublicOrigin:
+    Type: String
+    AllowedPattern: '^https://[a-zA-Z0-9.-]+$'
+    Description: Exact HTTPS origin for the SPA on Amplify Hosting
+  CognitoDomainPrefix:
+    Type: String
+    AllowedPattern: '^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$'
+    Description: Unique Cognito managed login domain prefix
+  BedrockModelId:
+    Type: String
+    Default: ''
+    AllowedPattern: '^[a-zA-Z0-9._:-]*$'
+    Description: Optional direct foundation model ID available in this Region
+  PriorSigningKeyArns:
+    Type: CommaDelimitedList
+    Default: ''
+    Description: Optional comma-separated KMS key ARNs for existing documents
+
+Conditions:
+  EnableBedrock: !Not [!Equals [!Ref BedrockModelId, '']]
+  HasPriorKeys: !Not [!Equals [!Join ['', !Ref PriorSigningKeyArns], '']]
+
+Globals:
+  Function:
+    Architectures: [x86_64]
+    Timeout: 28
+    MemorySize: 512
+    LoggingConfig:
+      LogFormat: JSON
+
+Resources:
+  Records:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      StreamSpecification:
+        StreamViewType: KEYS_ONLY
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  Documents:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+
+  DocumentBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Documents
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: s3:*
+            Resource: [!GetAtt Documents.Arn, !Sub '${Documents.Arn}/*']
+            Condition:
+              Bool:
+                aws:SecureTransport: false
+
+  SigningKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: Certify detached ECDSA PDF signing
+      KeySpec: ECC_NIST_P256
+      KeyUsage: SIGN_VERIFY
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: EnableAccountIAM
+            Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root'
+            Action: 'kms:*'
+            Resource: '*'
+
+  IssuerPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolTier: ESSENTIALS
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+
+  IssuerClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref IssuerPool
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      SupportedIdentityProviders: [COGNITO]
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid]
+      CallbackURLs: [!Sub '${PublicOrigin}/auth/callback']
+      LogoutURLs: [!Sub '${PublicOrigin}/']
+      AccessTokenValidity: 1
+      TokenValidityUnits:
+        AccessToken: hours
+      EnableTokenRevocation: true
+
+  IssuerDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      UserPoolId: !Ref IssuerPool
+      Domain: !Ref CognitoDomainPrefix
+      ManagedLoginVersion: 2
+
+  IssuerLoginBranding:
+    Type: AWS::Cognito::ManagedLoginBranding
+    DependsOn: IssuerDomain
+    Properties:
+      ClientId: !Ref IssuerClient
+      UserPoolId: !Ref IssuerPool
+      UseCognitoProvidedValues: true
+
+  PublicApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: [!Ref PublicOrigin]
+        AllowMethods: [GET, POST, PATCH, OPTIONS]
+        AllowHeaders: [Authorization, Content-Type, Idempotency-Key]
+        MaxAge: 600
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
+
+  DeadLetters:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 1209600
+      VisibilityTimeout: 360
+
+  IssueQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      VisibilityTimeout: 360
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt DeadLetters.Arn
+        maxReceiveCount: 4
+
+  Renderer:
+    Type: AWS::Serverless::Function
+    Metadata:
+      DockerContext: ..
+      Dockerfile: Dockerfile
+      DockerTag: certify
+    Properties:
+      PackageType: Image
+      ImageConfig:
+        Command: [server/aws-renderer.handler]
+      Timeout: 24
+      MemorySize: 2048
+      ReservedConcurrentExecutions: 8
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      DockerContext: ..
+      Dockerfile: Dockerfile
+      DockerTag: certify
+    Properties:
+      PackageType: Image
+      ImageConfig:
+        Command: [server/aws.apiHandler]
+      Events:
+        Http:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PublicApi
+      Environment:
+        Variables:
+          CERTIFY_TABLE: !Ref Records
+          CERTIFY_BUCKET: !Ref Documents
+          CERTIFY_KEY_ARN: !GetAtt SigningKey.Arn
+          CERTIFY_OLD_KEYS: !Join [',', !Ref PriorSigningKeyArns]
+          CERTIFY_SINGLE_ISSUANCE: 'false'
+          CERTIFY_QUEUE_URL: !Ref IssueQueue
+          CERTIFY_PUBLIC_ORIGIN: !Ref PublicOrigin
+          CERTIFY_USER_POOL_ID: !Ref IssuerPool
+          CERTIFY_CLIENT_ID: !Ref IssuerClient
+          CERTIFY_MODEL_ID: !Ref BedrockModelId
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:BatchGetItem]
+              Resource: !GetAtt Records.Arn
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub '${Documents.Arn}/documents/*'
+            - Effect: Allow
+              Action: kms:Verify
+              Resource: !GetAtt SigningKey.Arn
+            - !If
+              - HasPriorKeys
+              - Effect: Allow
+                Action: kms:Verify
+                Resource: !Ref PriorSigningKeyArns
+              - !Ref AWS::NoValue
+            - Effect: Allow
+              Action: sqs:SendMessage
+              Resource: !GetAtt IssueQueue.Arn
+            - !If
+              - EnableBedrock
+              - Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${BedrockModelId}'
+              - !Ref AWS::NoValue
+
+  IssueApiFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      DockerContext: ..
+      Dockerfile: Dockerfile
+      DockerTag: certify
+    Properties:
+      PackageType: Image
+      ImageConfig:
+        Command: [server/aws.apiHandler]
+      Events:
+        IssueDocument:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PublicApi
+            Method: POST
+            Path: /documents
+      Environment:
+        Variables:
+          CERTIFY_SINGLE_ISSUANCE: 'true'
+          CERTIFY_TABLE: !Ref Records
+          CERTIFY_BUCKET: !Ref Documents
+          CERTIFY_KEY_ARN: !GetAtt SigningKey.Arn
+          CERTIFY_RENDERER: !Ref Renderer
+          CERTIFY_PUBLIC_ORIGIN: !Ref PublicOrigin
+          CERTIFY_USER_POOL_ID: !Ref IssuerPool
+          CERTIFY_CLIENT_ID: !Ref IssuerClient
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
+              Resource: !GetAtt Records.Arn
+            - Effect: Allow
+              Action: [s3:GetObject, s3:PutObject]
+              Resource: !Sub '${Documents.Arn}/documents/*'
+            - Effect: Allow
+              Action: kms:Sign
+              Resource: !GetAtt SigningKey.Arn
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: !GetAtt Renderer.Arn
+
+  QueueDispatcher:
+    Type: AWS::Serverless::Function
+    Metadata:
+      DockerContext: ..
+      Dockerfile: Dockerfile
+      DockerTag: certify
+    Properties:
+      PackageType: Image
+      ImageConfig:
+        Command: [server/aws.dispatchHandler]
+      Environment:
+        Variables:
+          CERTIFY_QUEUE_URL: !Ref IssueQueue
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: sqs:SendMessage
+              Resource: !GetAtt IssueQueue.Arn
+      Events:
+        JobCreated:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt Records.StreamArn
+            StartingPosition: TRIM_HORIZON
+            BatchSize: 20
+            FunctionResponseTypes: [ReportBatchItemFailures]
+            FilterCriteria:
+              Filters:
+                - Pattern: '{"dynamodb":{"Keys":{"pk":{"S":[{"prefix":"BATCH#"}]},"sk":{"S":[{"prefix":"JOB#"}]}}}}'
+
+  IssueWorker:
+    Type: AWS::Serverless::Function
+    Metadata:
+      DockerContext: ..
+      Dockerfile: Dockerfile
+      DockerTag: certify
+    Properties:
+      PackageType: Image
+      ImageConfig:
+        Command: [server/aws.workerHandler]
+      Timeout: 60
+      Environment:
+        Variables:
+          CERTIFY_TABLE: !Ref Records
+          CERTIFY_BUCKET: !Ref Documents
+          CERTIFY_KEY_ARN: !GetAtt SigningKey.Arn
+          CERTIFY_RENDERER: !Ref Renderer
+          CERTIFY_PUBLIC_ORIGIN: !Ref PublicOrigin
+          CERTIFY_DLQ_ARN: !GetAtt DeadLetters.Arn
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:UpdateItem]
+              Resource: !GetAtt Records.Arn
+            - Effect: Allow
+              Action: [s3:GetObject, s3:PutObject]
+              Resource: !Sub '${Documents.Arn}/documents/*'
+            - Effect: Allow
+              Action: kms:Sign
+              Resource: !GetAtt SigningKey.Arn
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: !GetAtt Renderer.Arn
+      Events:
+        NewJob:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt IssueQueue.Arn
+            BatchSize: 1
+            ScalingConfig:
+              MaximumConcurrency: 4
+            FunctionResponseTypes: [ReportBatchItemFailures]
+        FailedJob:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt DeadLetters.Arn
+            BatchSize: 1
+            ScalingConfig:
+              MaximumConcurrency: 2
+            FunctionResponseTypes: [ReportBatchItemFailures]
+
+Outputs:
+  ApiUrl:
+    Value: !Sub 'https://${PublicApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}'
+  CognitoDomain:
+    Value: !Sub 'https://${CognitoDomainPrefix}.auth.${AWS::Region}.amazoncognito.com'
+  CognitoIssuer:
+    Value: !Sub 'https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${IssuerPool}'
+  CognitoClientId:
+    Value: !Ref IssuerClient
+  CognitoPoolId:
+    Value: !Ref IssuerPool
+  RecordsTable:
+    Value: !Ref Records
+  PrivateBucket:
+    Value: !Ref Documents
+  SigningKeyArn:
+    Value: !GetAtt SigningKey.Arn

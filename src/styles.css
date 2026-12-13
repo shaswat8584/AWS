@@ -1,0 +1,17 @@
+@layer reset, theme, base, astryx-base, astryx-theme, components, utilities;
+@import '@astryxdesign/theme-neutral/fonts.css';
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/preflight.css' layer(base);
+@import '@astryxdesign/core/reset.css';
+@import '@astryxdesign/core/astryx.css';
+@import '@astryxdesign/theme-neutral/theme.css';
+@import '@astryxdesign/core/tailwind-theme.css';
+@import 'tailwindcss/utilities.css' layer(utilities);
+
+body { font-family: var(--font-family-body), system-ui, sans-serif; background: #f2f1eb; color: #102e26; }
+a { text-underline-offset: .22em; }
+:focus-visible { outline: 3px solid #207a68; outline-offset: 4px; }
+.field { display: block; width: 100%; padding: .72rem .85rem; margin-top: .4rem; border: 1px solid #a2b2aa; border-radius: .5rem; background: white; }
+.panel { background: #fffefa; border: 1px solid #d9ddd3; border-radius: 1rem; padding: clamp(1.2rem, 3vw, 2rem); }
+.label { font-size: .85rem; font-weight: 650; }
+.display { font-family: Georgia, serif; font-weight: normal; letter-spacing: -.04em; line-height: 1.08; }

@@ -1,0 +1,5 @@
+[
+  { "source": "/verify", "target": "/index.html", "status": "200" },
+  { "source": "/verify/<*>", "target": "/index.html", "status": "200" },
+  { "source": "/auth/callback", "target": "/index.html", "status": "200" }
+]

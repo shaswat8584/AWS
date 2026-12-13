@@ -1,0 +1,9 @@
+# Certify — AGENTS
+
+## Instructions for Codex
+Read this file and inspect existing repository before editing. Treat this as proposed requirements, not evidence that anything is already implemented. Produce a short implementation plan, identify blockers and ask only essential questions. Implement incrementally with tests; preserve existing working code. Do not deploy/provision resources, change credentials, or incur costs without approval. Prefer real integrations over fake success states; label local mocks. Keep README with setup, architecture, environment variables, deployment, testing and cleanup. Report changed files, commands run, test results and remaining limitations. Do not claim security guarantees beyond implemented and tested controls.
+
+## Required frontend design system
+Use React + Vite (JavaScript), Tailwind CSS and Astryx by Meta as the requested UI library. Before installation, verify the official Astryx project, package name, license, React compatibility and Tailwind integration; do not invent package names or APIs. If unavailable or incompatible, report the blocker and request approval before substituting another component library. Use Astryx components where supported, Tailwind for layout and custom styling, and Monaco for code editing. Keep certificate HTML/CSS independent of dashboard styles. Build responsive, accessible interfaces with keyboard navigation, visible focus, loading/error/empty states and consistent design tokens.
+## Repository instructions
+Read PRD.md, ARCHITECTURE.md, API.md and TASKS.md before implementing. Use JavaScript, not TypeScript. Keep frontend and backend modular; avoid unnecessary abstractions. Use AWS SDK v3 and never expose credentials in client code. Follow the security and hackathon constraints in the PRD and architecture. Update TASKS.md as work progresses. If requirements conflict, ask before changing scope.

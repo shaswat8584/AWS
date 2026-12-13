@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.env
+.certify/
+.env.local
+.aws-sam/
+samconfig.toml
