@@ -3,7 +3,7 @@ import { Badge } from '@astryxdesign/core/Badge'
 import { Button } from '@astryxdesign/core/Button'
 import { Divider } from '@astryxdesign/core/Divider'
 import { errorMessage, formText, read, request } from './api.ts'
-import { cloudMode, cloudToken, signInCloud, signOutCloud } from './auth.ts'
+import { cloudMode, cloudToken, signInCloud, signInWithPassword, signOutCloud } from './auth.ts'
 import { templateKey, type Actor, type ApprovedIssuer, type AuditRow, type IssuedCertificate, type Session, type Template } from './models.ts'
 
 const Studio = lazy(() => import('./studio.tsx'))
@@ -229,11 +229,28 @@ export function Issuer({ onSessionChange }: { onSessionChange?: (signedIn: boole
     <p className="mb-8 max-w-xl text-[#3d6155]">Issue certificates and manage their verification status.</p>
     {error && <p role="alert" className="alert-error mb-4">{error}</p>}
     {notice && <p role="status" className="alert-status mb-4">{notice}</p>}
-    {!session && cloudMode && <section className="panel max-w-lg space-y-4">
+    {!session && cloudMode && <form className="panel max-w-lg space-y-4" onSubmit={event => {
+      event.preventDefault()
+      const data = new FormData(event.currentTarget)
+      run(async () => {
+        const token = await signInWithPassword(formText(data, 'email'), formText(data, 'password'))
+        await establishSession(token)
+      })
+    }}>
       <h2 className="text-xl font-semibold">Approved issuers</h2>
-      <p className="text-sm text-[#3d6155]">Sign in with your organization account to issue and manage certificates.</p>
-      <Button label="Sign in with Cognito" variant="primary" clickAction={() => run(signInCloud)} isDisabled={pending} />
-    </section>}
+      <p className="text-sm text-[#3d6155]">Sign in with your organization email and password to issue and manage certificates.</p>
+      <label className="label block">Email
+        <input className="field" name="email" type="email" required autoComplete="email" disabled={pending} />
+      </label>
+      <label className="label block">Password
+        <input className="field" name="password" type="password" required autoComplete="current-password" disabled={pending} />
+      </label>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="submit" label="Sign in" variant="primary" isDisabled={pending} isLoading={pending} />
+        <button type="button" className="text-sm font-medium text-[#3d6155] underline" disabled={pending}
+          onClick={() => run(signInCloud)}>Sign in with Cognito</button>
+      </div>
+    </form>}
     {!session && !cloudMode && <form className="panel max-w-lg space-y-5" onSubmit={signIn}>
       <h2 className="text-xl font-semibold">Sign in as a local issuer</h2>
       <label className="label block">Issuer token
