@@ -135,6 +135,17 @@ export function createApp({ store, actors, keys, render, publicOrigin, resolveAc
     }
     return res.status(201).json({ organizationId, name: name.trim(), subject, status: 'active' })
   })
+  app.patch('/admin/issuers/:subject', authenticate, async (req, res) => {
+    const actor = currentActor(req)
+    if (actor.role !== 'platform-admin') return fail(res, 403, 'Platform administrator access is required.')
+    const { subject } = req.params
+    const { status } = inputRecord(req.body)
+    if (!/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(subject) || (status !== 'active' && status !== 'inactive')) {
+      throw new InvalidInput('Enter a valid Cognito user subject and status.')
+    }
+    const updated = await store.setIssuerStatus(subject, status, actor.id)
+    return updated ? res.json(updated) : fail(res, 404, 'Issuer approval not found.')
+  })
   app.get('/templates', authorize, async (req: Request, res: Response) => {
     res.json([...gallery, ...await store.templates(currentIssuer(req).organizationId)])
   })

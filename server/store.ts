@@ -33,9 +33,10 @@ export function openStore(path: string) {
       PRIMARY KEY (batch_id, row_id)
     );
     CREATE TABLE IF NOT EXISTS approved_issuers (
-      subject TEXT PRIMARY KEY, organization_id TEXT NOT NULL, name TEXT NOT NULL, approved_by TEXT NOT NULL
+      subject TEXT PRIMARY KEY, organization_id TEXT NOT NULL, name TEXT NOT NULL, approved_by TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active'
     );
   `)
+  try { db.exec("ALTER TABLE approved_issuers ADD COLUMN status TEXT NOT NULL DEFAULT 'active'") } catch {}
   const byId = db.prepare('SELECT * FROM documents WHERE id = ?')
   const byKey = db.prepare('SELECT * FROM documents WHERE organization_id = ? AND request_key = ?')
   const list = db.prepare('SELECT id, organization_id, issued_at, body, revoked_at FROM documents WHERE organization_id = ? ORDER BY issued_at DESC LIMIT 100')
@@ -72,14 +73,21 @@ export function openStore(path: string) {
         if (priorSubject) return priorSubject.organization_id === organizationId && priorSubject.name === name
         const priorOrg = db.prepare('SELECT name FROM approved_issuers WHERE organization_id = ? LIMIT 1').get(organizationId)
         if (priorOrg && priorOrg.name !== name) return false
-        db.prepare('INSERT INTO approved_issuers VALUES (?, ?, ?, ?)').run(subject, organizationId, name, actorId)
+        db.prepare("INSERT INTO approved_issuers (subject, organization_id, name, approved_by, status) VALUES (?, ?, ?, ?, 'active')").run(subject, organizationId, name, actorId)
         return true
       })
     },
     listIssuers(actorId) {
       return db.prepare(
-        "SELECT organization_id AS organizationId, name, subject, 'active' AS status FROM approved_issuers WHERE approved_by = ? ORDER BY rowid DESC",
+        'SELECT organization_id AS organizationId, name, subject, status FROM approved_issuers WHERE approved_by = ? ORDER BY rowid DESC',
       ).all(actorId) as unknown as import('./types.ts').ApprovedIssuer[]
+    },
+    setIssuerStatus(subject, status, actorId) {
+      const changed = db.prepare('UPDATE approved_issuers SET status = ? WHERE subject = ? AND approved_by = ?').run(status, subject, actorId)
+      if (!changed.changes) return undefined
+      return db.prepare(
+        'SELECT organization_id AS organizationId, name, subject, status FROM approved_issuers WHERE subject = ?',
+      ).get(subject) as unknown as import('./types.ts').ApprovedIssuer | undefined
     },
     templates(org) {
       return db.prepare('SELECT body FROM templates WHERE organization_id = ? ORDER BY version DESC').all(org)

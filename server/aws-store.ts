@@ -130,6 +130,37 @@ export function createAwsStore({
         organizationId, name, subject, status, approvedAt,
       }))
     },
+    async setIssuerStatus(subject, status, actorId) {
+      try {
+        await transact([
+          { Update: {
+            TableName: table, Key: { pk: 'USER#' + subject, sk: 'MEMBERSHIP' },
+            UpdateExpression: 'SET #status = :status',
+            ConditionExpression: 'attribute_exists(pk) AND #role = :issuer',
+            ExpressionAttributeNames: { '#status': 'status', '#role': 'role' },
+            ExpressionAttributeValues: { ':status': status, ':issuer': 'issuer' },
+          } },
+          { Update: {
+            TableName: table, Key: { pk: 'ADMIN#' + actorId, sk: 'ISSUER#' + subject },
+            UpdateExpression: 'SET #status = :status',
+            ConditionExpression: 'attribute_exists(pk)',
+            ExpressionAttributeNames: { '#status': 'status' },
+            ExpressionAttributeValues: { ':status': status },
+          } },
+        ])
+      } catch (error) {
+        if (error instanceof Error && error.name === 'TransactionCanceledException') return undefined
+        throw error
+      }
+      const row = await get<import('./types.ts').ApprovedIssuer>('ADMIN#' + actorId, 'ISSUER#' + subject)
+      return row && {
+        organizationId: row.organizationId,
+        name: row.name,
+        subject: row.subject,
+        status: row.status,
+        approvedAt: row.approvedAt,
+      }
+    },
     async list(org) {
       const references = await query<{ id: string }>(orgKey(org), 'DOC#', 100, true)
       if (!references.length) return []

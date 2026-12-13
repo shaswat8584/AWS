@@ -124,6 +124,7 @@ export interface CertifyStore {
   findRequest(org: string, key: string): Awaitable<Missing<DocumentRow>>
   approveIssuer(organizationId: string, name: string, subject: string, actorId: string): Awaitable<boolean>
   listIssuers(actorId: string): Awaitable<ApprovedIssuer[]>
+  setIssuerStatus(subject: string, status: 'active' | 'inactive', actorId: string): Awaitable<ApprovedIssuer | undefined>
   templates(org: string): Awaitable<Template[]>
   template(org: string, id: string, version?: number): Awaitable<Missing<Template>>
   saveTemplate(org: string, template: Omit<Template, 'version'>, baseVersion: number): Awaitable<Missing<Template>>

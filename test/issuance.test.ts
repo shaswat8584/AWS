@@ -175,6 +175,25 @@ test('single issuance, PDF verification, and revocation', { timeout: 100_000 }, 
     const listed = await call('/admin/issuers', authorized('administrator'))
     assert.equal(listed.status, 200)
     assert.deepEqual(await listed.json(), [{ ...approval, status: 'active' }])
+    const disabled = await call('/admin/issuers/' + approval.subject, {
+      ...authorized('administrator'), method: 'PATCH',
+      headers: { ...authorized('administrator').headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'inactive' }),
+    })
+    assert.equal(disabled.status, 200)
+    assert.equal((await disabled.json()).status, 'inactive')
+    const restored = await call('/admin/issuers/' + approval.subject, {
+      ...authorized('administrator'), method: 'PATCH',
+      headers: { ...authorized('administrator').headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'active' }),
+    })
+    assert.equal(restored.status, 200)
+    assert.equal((await restored.json()).status, 'active')
+    assert.equal((await call('/admin/issuers/' + approval.subject, {
+      ...authorized('north'), method: 'PATCH',
+      headers: { ...authorized('north').headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'inactive' }),
+    })).status, 403)
     assert.equal((await post('/admin/issuers', 'administrator', { ...approval, organizationId: 'other-org' })).status, 409)
   })
 

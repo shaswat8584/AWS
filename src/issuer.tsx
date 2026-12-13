@@ -201,6 +201,18 @@ export function Issuer() {
             </div>
             <p className="mt-1 font-mono text-xs text-[#3d6155]">{issuer.organizationId}</p>
             <p className="mt-0.5 break-all font-mono text-xs text-[#3d6155]">{issuer.subject}</p>
+            <button type="button" disabled={pending}
+              className={`mt-2 text-xs font-medium underline ${issuer.status === 'active' ? 'text-red-800' : 'text-[#1d4036]'}`}
+              onClick={() => run(async () => {
+                const nextStatus = issuer.status === 'active' ? 'inactive' : 'active'
+                const updated = await read<ApprovedIssuer>('/admin/issuers/' + issuer.subject, {
+                  token: session.token, method: 'PATCH', body: { status: nextStatus },
+                })
+                setIssuers(items => items.map(item => item.subject === updated.subject ? updated : item))
+                setNotice(updated.status === 'active' ? 'Issuer restored.' : 'Issuer disabled.')
+              })}>
+              {issuer.status === 'active' ? 'Disable' : 'Re-enable'}
+            </button>
           </li>)}
         </ul>}
       </section>
