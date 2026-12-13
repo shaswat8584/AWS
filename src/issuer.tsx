@@ -41,7 +41,7 @@ function CertificateEntry({ document, audit, pending, act }: CertificateEntryPro
   </li>
 }
 
-export function Issuer() {
+export function Issuer({ onSessionChange }: { onSessionChange?: (signedIn: boolean) => void } = {}) {
   const [session, setSession] = useState<Session | null>(null)
   const [issuers, setIssuers] = useState<ApprovedIssuer[]>([])
   const [documents, setDocuments] = useState<IssuedCertificate[]>([])
@@ -72,6 +72,10 @@ export function Issuer() {
     }
     setSession({ ...actor, token })
   }, [])
+
+  useEffect(() => {
+    onSessionChange?.(Boolean(session))
+  }, [session, onSessionChange])
 
   useEffect(() => {
     if (!cloudMode) return

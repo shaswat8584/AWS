@@ -1,6 +1,6 @@
 # Certify
 
-Certify is a certificate issuance and verification workspace for the AWS CodeQuest Real Paper track. See [the product requirements](PRD.md), [the architecture](ARCHITECTURE.md), and [the phase checklist](TASKS.md).
+Certify is a certificate issuance and verification workspace for the AWS CodeQuest Real Paper track. See [the certificate creation guide](CERTIFICATE_CREATION.md), [the product requirements](PRD.md), [the architecture](ARCHITECTURE.md), and [the phase checklist](TASKS.md).
 
 ## Local setup
 
@@ -17,7 +17,7 @@ npm run api
 npm run dev
 ```
 
-Open `http://localhost:5173`. Sign in with the issuer token printed by the API terminal, enter fictional certificate details, and select **Issue certificate**. Download the PDF or open its verification page. The verification page accepts the original PDF and reports integrity and revocation status independently. Revocation and audit history are available in the issuer workspace.
+Open `http://localhost:5173` to view the Certify landing page and workspace. Sign in with the issuer token printed by the API terminal, enter fictional certificate details, and select **Issue certificate**. Download the PDF or open its verification page. The verification page accepts the original PDF and reports integrity and revocation status independently. Revocation and audit history are available in the issuer workspace. In AWS Cloud mode, platform admins can view **Approved issuers** and **Disable / Re-enable** issuer access from the **Issuer approvals** screen. See [the certificate creation guide](CERTIFICATE_CREATION.md) for the full step-by-step workflow.
 
 Use **Template studio** to open a gallery template, edit its HTML and CSS, and save a new template or version. Select that version for either issuance workflow. **Bulk issuance** accepts a CSV of 1–20 rows and lets you map columns to certificate fields. For a quick demo, save this as `recipients.csv`.
 
