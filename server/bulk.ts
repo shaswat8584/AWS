@@ -1,20 +1,27 @@
 import { randomUUID } from 'node:crypto'
 import Papa from 'papaparse'
-import { hash, issuanceData, selectTemplate, validKey } from './issuance.js'
-import { InvalidInput } from './templates.js'
+import { hash, issuanceData, selectTemplate, validKey } from './issuance.ts'
+import { InvalidInput } from './templates.ts'
+import { inputRecord } from './types.ts'
+import type { ActorResolver, CertifyStore, IssueCertificate, Issuer, JobRef, PublishJobs, Template } from './types.ts'
 
-export function parseBulk({ csv, mapping }, template) {
+export function parseBulk(input: unknown, template: Template) {
+  const { csv, mapping } = inputRecord(input)
   if (typeof csv !== 'string' || !csv.trim() || Buffer.byteLength(csv) > 100_000) {
     throw new InvalidInput('Upload a CSV up to 100 KB.')
   }
-  const { data, errors } = Papa.parse(csv, { skipEmptyLines: 'greedy' })
+  const { data, errors } = Papa.parse<string[]>(csv, { skipEmptyLines: 'greedy' })
   const headers = data.shift()?.map(value => value.trim())
   if (errors.length || !headers?.length || new Set(headers).size !== headers.length ||
     headers.some(header => !header) || data.length < 1 || data.length > 20) {
     throw new InvalidInput('Use a CSV with unique column names and 1–20 data rows.')
   }
   const required = ['recipientName', 'eventName', ...template.fields]
-  const indices = required.map(field => headers.indexOf(mapping?.[field] ?? field))
+  const columnMapping = inputRecord(mapping)
+  const indices = required.map(field => {
+    const column = columnMapping[field] ?? field
+    return typeof column === 'string' ? headers.indexOf(column) : -1
+  })
   if (indices.some(index => index < 0)) throw new InvalidInput('Map every certificate field to a CSV column.')
   return data.map((values, index) => {
     try {
@@ -29,9 +36,16 @@ export function parseBulk({ csv, mapping }, template) {
   })
 }
 
-export function createBulk({ store, issue, publish, resolveJobActor }) {
+interface BulkOptions {
+  store: Pick<CertifyStore, 'template' | 'createBatch' | 'batch' | 'jobs' | 'findRequest' | 'finishJob'>
+  issue: IssueCertificate
+  publish?: PublishJobs
+  resolveJobActor?: ActorResolver
+}
+
+export function createBulk({ store, issue, publish = () => {}, resolveJobActor }: BulkOptions) {
   return {
-    async submit(actor, requestKey, body) {
+    async submit(actor: Issuer, requestKey: unknown, body: unknown) {
       if (!validKey(requestKey)) throw new InvalidInput('A valid idempotency key is required.')
       const template = await selectTemplate(store, actor.organizationId, body)
       const rows = parseBulk(body, template)
@@ -47,7 +61,7 @@ export function createBulk({ store, issue, publish, resolveJobActor }) {
       }
       return batch.batchId
     },
-    async progress(actor, batchId) {
+    async progress(actor: Issuer, batchId: string) {
       const batch = await store.batch(batchId)
       if (!batch || batch.organizationId !== actor.organizationId) return null
       const jobs = await store.jobs(batchId)
@@ -59,13 +73,14 @@ export function createBulk({ store, issue, publish, resolveJobActor }) {
         rows: jobs.map(({ rowId, state, documentId, errorCode }) => ({ row: rowId + 1, state, documentId, errorCode })),
       }
     },
-    async process({ batchId, rowId }, { exhausted = false } = {}) {
+    async process({ batchId, rowId }: JobRef, { exhausted = false } = {}) {
       const batch = await store.batch(batchId)
-      const job = batch && (await store.jobs(batchId)).find(job => job.rowId === rowId)
+      if (!batch) return
+      const job = (await store.jobs(batchId)).find(job => job.rowId === rowId)
       if (job?.state !== 'queued') return
       const key = `bulk_${batchId}_${rowId}`
       const actor = !exhausted && (resolveJobActor ? await resolveJobActor(batch.actor.id) : batch.actor)
-      if (!actor || actor.organizationId !== batch.organizationId) {
+      if (!actor || actor.role === 'platform-admin' || actor.organizationId !== batch.organizationId) {
         const existing = await store.findRequest(batch.organizationId, key)
         await store.finishJob(batchId, rowId, existing ? 'completed' : 'failed',
           existing ? { documentId: existing.id } : { errorCode: exhausted ? 'ISSUANCE_RETRIES_EXHAUSTED' : 'ISSUER_INACTIVE' })
@@ -78,14 +93,16 @@ export function createBulk({ store, issue, publish, resolveJobActor }) {
   }
 }
 
-export function startLocalWorker(store, bulk) {
+export function startLocalWorker(store: Pick<CertifyStore, 'pendingJobs'>, bulk: ReturnType<typeof createBulk>) {
+  const pendingJobs = store.pendingJobs?.bind(store)
+  if (!pendingJobs) throw new Error('Local worker requires a store with a pending job queue.')
   let busy = false
-  const attempts = new Map()
+  const attempts = new Map<string, number>()
   const timer = setInterval(async () => {
     if (busy) return
     busy = true
     try {
-      for (const job of await store.pendingJobs()) {
+      for (const job of await pendingJobs()) {
         const key = `${job.batchId}/${job.rowId}`
         try {
           await bulk.process(job)
@@ -100,7 +117,7 @@ export function startLocalWorker(store, bulk) {
         }
       }
     } catch (error) {
-      console.error('Local queue worker failed', error.name)
+      console.error('Local queue worker failed', error instanceof Error ? error.name : 'Unknown error')
     } finally {
       busy = false
     }

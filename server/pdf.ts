@@ -1,10 +1,12 @@
 import puppeteer from 'puppeteer-core'
+import type { LaunchOptions } from 'puppeteer-core'
 import QRCode from 'qrcode'
 import { PDFDocument } from 'pdf-lib'
-import { certificateHtml, gallery } from './templates.js'
-import { LayoutError } from './layout-error.js'
+import { certificateHtml, gallery } from './templates.ts'
+import { LayoutError } from './layout-error.ts'
+import type { CertificateContent, TemplateDraft } from './types.ts'
 
-export async function prepareHtml(template, document, verifyUrl) {
+export async function prepareHtml(template: TemplateDraft, document: CertificateContent, verifyUrl: string) {
   const values = {
     ...document.fields,
     recipient_name: document.recipientName, event_name: document.eventName,
@@ -15,7 +17,8 @@ export async function prepareHtml(template, document, verifyUrl) {
   return certificateHtml(template, values)
 }
 
-export async function renderPdf(document, verifyUrl, executablePath, template = gallery[0], launchOptions = {}) {
+export async function renderPdf(document: CertificateContent, verifyUrl: string, executablePath: string,
+  template: TemplateDraft = gallery[0], launchOptions: LaunchOptions = {}) {
   const html = await prepareHtml(template, document, verifyUrl)
   const browser = await puppeteer.launch({ executablePath, headless: true, timeout: 15_000, ...launchOptions })
   try {
@@ -27,6 +30,7 @@ export async function renderPdf(document, verifyUrl, executablePath, template = 
     await page.setContent(html, { timeout: 10_000 })
     const fits = await page.$eval('main', main => {
       const qr = main.querySelector('img')
+      if (!qr) return false
       const bounds = main.getBoundingClientRect()
       const image = qr.getBoundingClientRect()
       return main.scrollHeight <= main.clientHeight && main.scrollWidth <= main.clientWidth &&

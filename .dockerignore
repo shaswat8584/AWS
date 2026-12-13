@@ -1,5 +1,7 @@
 *
 !package.json
 !package-lock.json
+!tsconfig.json
+!tsconfig.lambda.json
 !server/
 !server/**

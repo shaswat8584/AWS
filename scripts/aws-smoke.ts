@@ -11,7 +11,13 @@ const origin = new URL(CERTIFY_LIVE_API_URL)
 if (origin.protocol !== 'https:' || origin.href !== origin.origin + '/') throw new Error('Use an HTTPS API origin.')
 const authorization = { Authorization: 'Bearer ' + CERTIFY_LIVE_TOKEN }
 
-async function request(path, { authorized = true, expected = 200, ...options } = {}) {
+interface SmokeRequest extends Omit<RequestInit, 'headers'> {
+  authorized?: boolean
+  expected?: number
+  headers?: Record<string, string>
+}
+
+async function request(path: string, { authorized = true, expected = 200, ...options }: SmokeRequest = {}) {
   const response = await fetch(new URL(path, origin), {
     ...options, headers: { ...(authorized ? authorization : {}), ...options.headers },
     signal: AbortSignal.timeout(35_000),
@@ -20,15 +26,15 @@ async function request(path, { authorized = true, expected = 200, ...options } =
   return response
 }
 
-const post = (path, body, expected) => request(path, {
+const post = (path: string, body: object, expected: number) => request(path, {
   method: 'POST', expected, body: JSON.stringify(body),
   headers: { 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() },
 })
 
-async function verifyPdf(documentId, bytes) {
+async function verifyPdf(documentId: string, bytes: Uint8Array) {
   const body = new FormData()
   body.append('documentId', documentId)
-  body.append('pdf', new Blob([bytes], { type: 'application/pdf' }), 'sample.pdf')
+  body.append('pdf', new Blob([Uint8Array.from(bytes)], { type: 'application/pdf' }), 'sample.pdf')
   return (await request('/verify/file', { authorized: false, method: 'POST', body })).json()
 }
 
@@ -47,15 +53,16 @@ await request(path + '/revoke', { method: 'PATCH' })
 const result = await verifyPdf(issued.documentId, pdf)
 assert.equal(result.status, 'revoked')
 assert.equal(result.integrity, 'authentic')
-assert.deepEqual((await (await request(path + '/audit')).json()).map(row => row.action), ['issued', 'revoked'])
+assert.deepEqual((await (await request(path + '/audit')).json()).map((row: { action: string }) => row.action), ['issued', 'revoked'])
 
 const batch = await (await post('/documents/bulk', { csv: 'recipientName,eventName\nRiley Example,Certify AWS batch smoke test' }, 202)).json()
-let progress
+let progress: { status: string, completed: number, rows: { documentId: string }[] } | undefined
 for (let attempt = 0; attempt < 40; attempt++) {
   progress = await (await request('/batches/' + batch.batchId)).json()
-  if (progress.status === 'complete') break
+  if (progress?.status === 'complete') break
   await setTimeout(3000)
 }
+assert.ok(progress, 'Expected a batch status response')
 assert.equal(progress.completed, 1, 'Expected the SQS worker to issue the batch certificate')
 await request('/documents/' + progress.rows[0].documentId + '/revoke', { method: 'PATCH' })
 console.log('AWS smoke passed. The two fictional certificates were revoked.')

@@ -8,10 +8,14 @@
 @import '@astryxdesign/core/tailwind-theme.css';
 @import 'tailwindcss/utilities.css' layer(utilities);
 
-body { font-family: var(--font-family-body), system-ui, sans-serif; background: #f2f1eb; color: #102e26; }
+body { font-family: var(--font-family-body), system-ui, sans-serif; background: #f4f3ee; color: #102e26; -webkit-font-smoothing: antialiased; }
 a { text-underline-offset: .22em; }
-:focus-visible { outline: 3px solid #207a68; outline-offset: 4px; }
-.field { display: block; width: 100%; padding: .72rem .85rem; margin-top: .4rem; border: 1px solid #a2b2aa; border-radius: .5rem; background: white; }
-.panel { background: #fffefa; border: 1px solid #d9ddd3; border-radius: 1rem; padding: clamp(1.2rem, 3vw, 2rem); }
-.label { font-size: .85rem; font-weight: 650; }
-.display { font-family: Georgia, serif; font-weight: normal; letter-spacing: -.04em; line-height: 1.08; }
+:focus-visible { outline: 3px solid #207a68; outline-offset: 3px; }
+.field { display: block; width: 100%; padding: .68rem .85rem; margin-top: .4rem; border: 1px solid #b5c2bb; border-radius: .55rem; background: #ffffff; transition: border-color .15s, box-shadow .15s; }
+.field:hover:not(:disabled) { border-color: #6b887d; }
+.field:focus { border-color: #143e33; box-shadow: 0 0 0 3px rgba(32, 122, 104, .14); outline: none; }
+.panel { background: #fffefa; border: 1px solid #d9ddd3; border-radius: 1rem; padding: clamp(1.25rem, 3vw, 2rem); box-shadow: 0 1px 3px rgba(16, 46, 38, .05), 0 8px 24px -16px rgba(16, 46, 38, .12); }
+.label { font-size: .85rem; font-weight: 600; color: #1d4036; }
+.display { font-family: Georgia, serif; font-weight: normal; letter-spacing: -.035em; line-height: 1.08; }
+.alert-error { border-radius: .65rem; border: 1px solid #f1b5b5; background: #fef2f2; padding: .75rem 1rem; color: #7f1d1d; font-size: .9rem; }
+.alert-status { border-radius: .65rem; border: 1px solid #b7d7c6; background: #edf6f0; padding: .75rem 1rem; color: #143e33; font-size: .9rem; }

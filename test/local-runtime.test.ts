@@ -6,10 +6,10 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { parseBulk } from '../server/bulk.js'
-import { gallery } from '../server/templates.js'
+import { parseBulk } from '../server/bulk.ts'
+import { gallery } from '../server/templates.ts'
 
-const recipients = count => [
+const recipients = (count: number) => [
   '', 'recipientName,eventName',
   ...Array.from({ length: count }, (_, index) => `\nAvery ${index + 1},Design Workshop`),
 ].join('\n')
@@ -27,7 +27,7 @@ test('local API exits with an error and withholds its issuer token if the port i
     await once(occupied, 'listening')
     t.after(() => new Promise(resolve => occupied.close(resolve)))
   } catch (error) {
-    if (error.code !== 'EADDRINUSE') throw error
+    if (!(error instanceof Error && 'code' in error) || error.code !== 'EADDRINUSE') throw error
   }
 
   const dataDir = mkdtempSync(join(tmpdir(), 'certify-bind-test-'))
@@ -37,7 +37,7 @@ test('local API exits with an error and withholds its issuer token if the port i
     }
     rmdirSync(dataDir)
   })
-  const child = spawn(process.execPath, ['server/index.js'], {
+  const child = spawn(process.execPath, ['server/index.ts'], {
     cwd: new URL('../', import.meta.url),
     env: { ...process.env, CERTIFY_DATA_DIR: dataDir, CERTIFY_PUBLIC_ORIGIN: 'http://localhost:5173' },
     signal: AbortSignal.timeout(7000),

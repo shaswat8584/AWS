@@ -3,10 +3,24 @@ Transform: AWS::Serverless-2016-10-31
 Description: Certify certificate issuance and verification
 
 Parameters:
+  LambdaArtifactBucket:
+    Type: String
+    Description: S3 bucket containing the Lambda ZIPs
+  LambdaArtifactKey:
+    Type: String
+    Description: S3 key for the Certify application ZIP
+  ChromiumArtifactKey:
+    Type: String
+    Description: S3 key for the Chromium layer ZIP
   PublicOrigin:
     Type: String
     AllowedPattern: '^https://[a-zA-Z0-9.-]+$'
     Description: Exact HTTPS origin for the SPA on Amplify Hosting
+  FrontendAliasOrigin:
+    Type: String
+    Default: ''
+    AllowedPattern: '^(https://[a-zA-Z0-9.-]+)?$'
+    Description: Optional exact HTTPS origin for a verified alias of the same frontend
   CognitoDomainPrefix:
     Type: String
     AllowedPattern: '^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$'
@@ -22,11 +36,16 @@ Parameters:
     Description: Optional comma-separated KMS key ARNs for existing documents
 
 Conditions:
+  HasFrontendAlias: !Not [!Equals [!Ref FrontendAliasOrigin, '']]
   EnableBedrock: !Not [!Equals [!Ref BedrockModelId, '']]
   HasPriorKeys: !Not [!Equals [!Join ['', !Ref PriorSigningKeyArns], '']]
 
 Globals:
   Function:
+    Runtime: nodejs24.x
+    CodeUri:
+      Bucket: !Ref LambdaArtifactBucket
+      Key: !Ref LambdaArtifactKey
     Architectures: [x86_64]
     Timeout: 28
     MemorySize: 512
@@ -132,8 +151,12 @@ Resources:
       AllowedOAuthFlowsUserPoolClient: true
       AllowedOAuthFlows: [code]
       AllowedOAuthScopes: [openid]
-      CallbackURLs: [!Sub '${PublicOrigin}/auth/callback']
-      LogoutURLs: [!Sub '${PublicOrigin}/']
+      CallbackURLs:
+        - !Sub '${PublicOrigin}/auth/callback'
+        - !If [HasFrontendAlias, !Sub '${FrontendAliasOrigin}/auth/callback', !Ref 'AWS::NoValue']
+      LogoutURLs:
+        - !Sub '${PublicOrigin}/'
+        - !If [HasFrontendAlias, !Sub '${FrontendAliasOrigin}/', !Ref 'AWS::NoValue']
       AccessTokenValidity: 1
       TokenValidityUnits:
         AccessToken: hours
@@ -158,7 +181,9 @@ Resources:
     Type: AWS::Serverless::HttpApi
     Properties:
       CorsConfiguration:
-        AllowOrigins: [!Ref PublicOrigin]
+        AllowOrigins:
+          - !Ref PublicOrigin
+          - !If [HasFrontendAlias, !Ref FrontendAliasOrigin, !Ref 'AWS::NoValue']
         AllowMethods: [GET, POST, PATCH, OPTIONS]
         AllowHeaders: [Authorization, Content-Type, Idempotency-Key]
         MaxAge: 600
@@ -182,30 +207,27 @@ Resources:
         deadLetterTargetArn: !GetAtt DeadLetters.Arn
         maxReceiveCount: 4
 
+  ChromiumLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      ContentUri:
+        Bucket: !Ref LambdaArtifactBucket
+        Key: !Ref ChromiumArtifactKey
+      CompatibleRuntimes: [nodejs24.x]
+      CompatibleArchitectures: [x86_64]
+
   Renderer:
     Type: AWS::Serverless::Function
-    Metadata:
-      DockerContext: ..
-      Dockerfile: Dockerfile
-      DockerTag: certify
     Properties:
-      PackageType: Image
-      ImageConfig:
-        Command: [server/aws-renderer.handler]
+      Handler: server/aws-renderer.handler
+      Layers: [!Ref ChromiumLayer]
       Timeout: 24
       MemorySize: 2048
-      ReservedConcurrentExecutions: 8
 
   ApiFunction:
     Type: AWS::Serverless::Function
-    Metadata:
-      DockerContext: ..
-      Dockerfile: Dockerfile
-      DockerTag: certify
     Properties:
-      PackageType: Image
-      ImageConfig:
-        Command: [server/aws.apiHandler]
+      Handler: server/aws.apiHandler
       Events:
         Http:
           Type: HttpApi
@@ -252,14 +274,8 @@ Resources:
 
   IssueApiFunction:
     Type: AWS::Serverless::Function
-    Metadata:
-      DockerContext: ..
-      Dockerfile: Dockerfile
-      DockerTag: certify
     Properties:
-      PackageType: Image
-      ImageConfig:
-        Command: [server/aws.apiHandler]
+      Handler: server/aws.apiHandler
       Events:
         IssueDocument:
           Type: HttpApi
@@ -294,14 +310,8 @@ Resources:
 
   QueueDispatcher:
     Type: AWS::Serverless::Function
-    Metadata:
-      DockerContext: ..
-      Dockerfile: Dockerfile
-      DockerTag: certify
     Properties:
-      PackageType: Image
-      ImageConfig:
-        Command: [server/aws.dispatchHandler]
+      Handler: server/aws.dispatchHandler
       Environment:
         Variables:
           CERTIFY_QUEUE_URL: !Ref IssueQueue
@@ -324,14 +334,8 @@ Resources:
 
   IssueWorker:
     Type: AWS::Serverless::Function
-    Metadata:
-      DockerContext: ..
-      Dockerfile: Dockerfile
-      DockerTag: certify
     Properties:
-      PackageType: Image
-      ImageConfig:
-        Command: [server/aws.workerHandler]
+      Handler: server/aws.workerHandler
       Timeout: 60
       Environment:
         Variables:
@@ -362,7 +366,7 @@ Resources:
             Queue: !GetAtt IssueQueue.Arn
             BatchSize: 1
             ScalingConfig:
-              MaximumConcurrency: 4
+              MaximumConcurrency: 2
             FunctionResponseTypes: [ReportBatchItemFailures]
         FailedJob:
           Type: SQS

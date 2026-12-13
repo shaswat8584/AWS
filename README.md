@@ -55,6 +55,7 @@ Copy `.env.example` to `.env` if you need overrides. The API reads it on startup
 ## Tests
 
 ```sh
+npm run typecheck
 npm test
 npm run build
 ```
@@ -63,6 +64,6 @@ The test suite uses a temporary SQLite store and launches Chromium. It covers is
 
 ## Deployment and cleanup
 
-The [AWS deployment runbook](infra/README.md) documents provisioning, initial user approval, the Amplify frontend, the live smoke test, and cloud cleanup. AWS provisioning and live tests require approval. The template has been linted locally. The Lambda image and live service integrations still require verification in the selected AWS Region.
+The [AWS deployment runbook](infra/README.md) covers the Git-connected Amplify Gen 2 app, initial user approval, the live smoke test, and cleanup. For Lambda packaging, `npm run package:aws` compiles the TypeScript handlers to JavaScript and produces the application and Chromium layer ZIPs. AWS provisioning and live tests require approval.
 
 Stop the two development processes to shut down Certify. To reset local state, remove `.certify/` or the configured data directory after stopping the API. That removes the stored certificates, audit records, and signing key used to verify those PDFs.

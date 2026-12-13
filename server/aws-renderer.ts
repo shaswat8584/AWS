@@ -1,10 +1,13 @@
 import chromium from '@sparticuz/chromium'
-import { renderPdf } from './pdf.js'
-import { maxPdfBytes } from './issuance.js'
-import { validateTemplate } from './templates.js'
-import { LayoutError } from './layout-error.js'
+import { renderPdf } from './pdf.ts'
+import { maxPdfBytes } from './issuance.ts'
+import { validateTemplate } from './templates.ts'
+import { LayoutError } from './layout-error.ts'
+import type { CertificateContent } from './types.ts'
 
-export async function handler({ document, verifyUrl, template }) {
+export async function handler({ document, verifyUrl, template }: {
+  document: CertificateContent; verifyUrl: string; template: unknown
+}): Promise<{ pdf: string } | { layoutError: string }> {
   const validated = validateTemplate(template)
   try {
     const pdf = await renderPdf(document, verifyUrl, await chromium.executablePath(), validated, {

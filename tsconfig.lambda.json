@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rootDir": ".",
+    "outDir": ".certify/lambda-js",
+    "rewriteRelativeImportExtensions": true
+  },
+  "include": ["server"]
+}

@@ -43,6 +43,7 @@ export async function cloudToken() {
 export const signInCloud = () => getManager().signinRedirect()
 
 export async function signOutCloud() {
+  if (!domain || !clientId) throw new Error('Cognito configuration is incomplete.')
   await getManager().removeUser()
   const url = new URL('/logout', domain)
   url.searchParams.set('client_id', clientId)

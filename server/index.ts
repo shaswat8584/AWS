@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { createApp } from './app.js'
-import { findBrowser, localKeys } from './local.js'
-import { renderPdf } from './pdf.js'
-import { openStore } from './store.js'
+import { createApp } from './app.ts'
+import { findBrowser, localKeys } from './local.ts'
+import { renderPdf } from './pdf.ts'
+import { openStore } from './store.ts'
 
 const browser = findBrowser()
 const dataDir = process.env.CERTIFY_DATA_DIR || '.certify'

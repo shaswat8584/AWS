@@ -1,5 +1,6 @@
 import { parseFragment, serialize } from 'parse5'
 import * as cssTree from 'css-tree'
+import type { Template, TemplateDraft } from './types.ts'
 
 const placeholder = /\{\{([a-z][a-z0-9_]{0,29})\}\}/g
 const builtIns = new Set(['recipient_name', 'event_name', 'achievement', 'issue_date',
@@ -18,7 +19,7 @@ export class InvalidInput extends Error {
   status = 400
 }
 
-export const gallery = [
+export const gallery: Template[] = [
   {
     templateId: 'achievement', version: 1, name: 'Classic achievement',
     html: '<article><p>{{organization}}</p><h1>Certificate of Achievement</h1><p>Presented to</p><h2>{{recipient_name}}</h2><p>For participating in {{event_name}}</p><p>{{issue_date}}</p><img src="{{qr_code}}" alt="Verification QR" width="99" height="99"><small>{{certificate_id}}</small></article>',
@@ -33,13 +34,15 @@ export const gallery = [
   },
 ]
 
-export function escapeHtml(value) {
-  return String(value).replace(/[&<>"']/g, char =>
-    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
+const escapedCharacters: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
+
+export function escapeHtml(value: unknown) {
+  return String(value).replace(/[&<>"']/g, char => escapedCharacters[char])
 }
 
-export function validateTemplate(input) {
-  const { name, html, css, fields = [] } = input ?? {}
+export function validateTemplate(input: unknown): TemplateDraft {
+  const { name, html, css, fields = [] } = (typeof input === 'object' && input !== null
+    ? input : {}) as Partial<Record<keyof TemplateDraft, unknown>>
   if (typeof name !== 'string' || !name.trim() || name.length > 80 ||
     typeof html !== 'string' || !html.trim() || html.length > 9000 ||
     typeof css !== 'string' || css.length > 6000 || !Array.isArray(fields) || fields.length > 8 ||
@@ -53,7 +56,8 @@ export function validateTemplate(input) {
   const pending = [...fragment.childNodes]
   while (pending.length) {
     const node = pending.pop()
-    if (node.nodeName === '#text') {
+    if (!node) break
+    if ('value' in node && node.nodeName === '#text') {
       for (const [, key] of node.value.matchAll(placeholder)) {
         if (!allowedFields.has(key) || key === 'qr_code') throw new InvalidInput('Use only declared fields in template text.')
         if (key === 'certificate_id') hasId = true
@@ -61,7 +65,7 @@ export function validateTemplate(input) {
       if (/[{}]/.test(node.value.replace(placeholder, ''))) throw new InvalidInput('Use {{field_name}} syntax for placeholders.')
       continue
     }
-    if (!tags.has(node.tagName) || node.namespaceURI !== 'http://www.w3.org/1999/xhtml') {
+    if (!('tagName' in node) || !tags.has(node.tagName) || node.namespaceURI !== 'http://www.w3.org/1999/xhtml') {
       throw new InvalidInput('Template contains an unsupported HTML element.')
     }
     for (const { name, value } of node.attrs) {
@@ -101,9 +105,9 @@ export function validateTemplate(input) {
   return { name: name.trim(), html: safeHtml, css: safeCss, fields }
 }
 
-export function certificateHtml(template, values) {
+export function certificateHtml(template: TemplateDraft, values: Record<string, string>) {
   // Scope the rules to certificate content through a dedicated iframe or renderer document.
-  const content = template.html.replace(placeholder, (_, key) => escapeHtml(Object.hasOwn(values, key) ? values[key] : ''))
+  const content = template.html.replace(placeholder, (_, key: string) => escapeHtml(Object.hasOwn(values, key) ? values[key] : ''))
   const scoped = cssTree.parse(template.css)
   cssTree.walk(scoped, { visit: 'Selector', enter(selector) {
     selector.children.prependData({ type: 'Combinator', name: ' ' })

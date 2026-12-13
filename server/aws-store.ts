@@ -2,55 +2,100 @@ import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
 import {
   BatchGetCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand, TransactWriteCommand,
 } from '@aws-sdk/lib-dynamodb'
+import type {
+  BatchGetCommandOutput, GetCommandOutput, NativeAttributeValue, QueryCommandOutput, TransactWriteCommandInput,
+} from '@aws-sdk/lib-dynamodb'
 import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
+import type { AuditEvent, Batch, BatchJob, CertifyStore, DocumentRow, PendingDocument, Template } from './types.ts'
+
+type Item = Record<string, NativeAttributeValue>
+type TransactionItem = NonNullable<TransactWriteCommandInput['TransactItems']>[number]
+type PutItem = NonNullable<TransactionItem['Put']>
+type DynamoCommand = BatchGetCommand | GetCommand | PutCommand | QueryCommand | UpdateCommand | TransactWriteCommand
+type DynamoResult = Partial<Pick<GetCommandOutput, 'Item' | '$metadata'>> &
+  Pick<QueryCommandOutput, 'Items' | 'LastEvaluatedKey'> & Pick<BatchGetCommandOutput, 'Responses' | 'UnprocessedKeys'>
+
+interface DynamoTransport {
+  send(command: DynamoCommand): Promise<DynamoResult>
+}
+
+interface ObjectTransport {
+  send(command: GetObjectCommand): Promise<{ Body?: { transformToByteArray(): Promise<Uint8Array> } }>
+  send(command: PutObjectCommand): Promise<unknown>
+}
+
+interface Membership {
+  status: string
+  role: string
+  organizationId?: string
+}
+
+interface Organization {
+  name: string
+  verified: boolean
+}
+
+type AwsStore = CertifyStore & {
+  membership(sub: string): Promise<Membership | undefined>
+  organization(id: string): Promise<Organization | undefined>
+}
 
 const absent = 'attribute_not_exists(pk)'
-const versionKey = version => String(version).padStart(16, '0')
-const headKey = id => 'HEAD#' + id
-const docKey = id => ({ pk: 'DOC#' + id, sk: 'RECORD' })
-const jobKey = (batchId, rowId) => ({ pk: 'BATCH#' + batchId, sk: 'JOB#' + String(rowId).padStart(2, '0') })
-const batchKey = id => ({ pk: 'BATCH#' + id, sk: 'RECORD' })
-const objectKey = id => `documents/${id}.pdf`
-const orgKey = org => 'ORG#' + org
-const templateKey = (id, version) => 'VERSION#' + id + '#' + versionKey(version)
+const versionKey = (version: number) => String(version).padStart(16, '0')
+const headKey = (id: string) => 'HEAD#' + id
+const docKey = (id: string) => ({ pk: 'DOC#' + id, sk: 'RECORD' })
+const jobKey = (batchId: string, rowId: number) => ({ pk: 'BATCH#' + batchId, sk: 'JOB#' + String(rowId).padStart(2, '0') })
+const batchKey = (id: string) => ({ pk: 'BATCH#' + id, sk: 'RECORD' })
+const objectKey = (id: string) => `documents/${id}.pdf`
+const orgKey = (org: string) => 'ORG#' + org
+const templateKey = (id: string, version: number) => 'VERSION#' + id + '#' + versionKey(version)
 
 export function createAwsStore({
   table, bucket, db = DynamoDBDocumentClient.from(new DynamoDBClient({})), s3 = new S3Client({}),
-}) {
-  const get = async (pk, sk) => (await db.send(new GetCommand({ TableName: table, Key: { pk, sk }, ConsistentRead: true }))).Item
-  async function query(pk, prefix, limit, descending = false) {
-    const rows = []
-    let cursor
+}: {
+  table: string; bucket: string; db?: DynamoTransport; s3?: ObjectTransport
+}): AwsStore {
+  // Each key and prefix is owned by this adapter and selects rows with its corresponding stored shape.
+  async function get<T>(pk: string, sk: string): Promise<T | undefined> {
+    const response = await db.send(new GetCommand({ TableName: table, Key: { pk, sk }, ConsistentRead: true }))
+    return response.Item as T | undefined
+  }
+
+  async function query<T>(pk: string, prefix: string, limit: number, descending = false): Promise<T[]> {
+    const rows: T[] = []
+    let cursor: QueryCommandOutput['LastEvaluatedKey']
     do {
       const page = await db.send(new QueryCommand({
         TableName: table, KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
         ExpressionAttributeValues: { ':pk': pk, ':prefix': prefix }, ConsistentRead: true,
         ScanIndexForward: !descending, Limit: limit - rows.length, ExclusiveStartKey: cursor,
       }))
-      rows.push(...(page.Items ?? []))
+      rows.push(...((page.Items ?? []) as T[]))
       cursor = page.LastEvaluatedKey
     } while (cursor && rows.length < limit)
     return rows
   }
-  const put = (item, condition = absent) => ({ Put: { TableName: table, Item: item, ConditionExpression: condition } })
-  const transact = items => db.send(new TransactWriteCommand({ TransactItems: items }))
-  const loadDoc = id => {
+  const put = (item: Item, condition = absent): { Put: PutItem } =>
+    ({ Put: { TableName: table, Item: item, ConditionExpression: condition } })
+  const transact = (items: TransactionItem[]) => db.send(new TransactWriteCommand({ TransactItems: items }))
+  const loadDoc = (id: string) => {
     const { pk, sk } = docKey(id)
-    return get(pk, sk)
+    return get<DocumentRow>(pk, sk)
   }
-  const findRequest = async (org, key) => {
-    const record = await get(orgKey(org), 'ISSUE#' + key)
+  const findRequest = async (org: string, key: string) => {
+    const record = await get<{ id: string }>(orgKey(org), 'ISSUE#' + key)
     return record && loadDoc(record.id)
   }
-  const readObject = async key => {
+  const readObject = async (key: string) => {
     const response = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }))
+    if (!response.Body) throw new Error('Stored PDF is missing')
     return response.Body.transformToByteArray()
   }
   return {
     get: loadDoc,
     findRequest,
-    membership: sub => get('USER#' + sub, 'MEMBERSHIP'),
-    organization: id => get(orgKey(id), 'PROFILE'),
+    membership: sub => get<Membership>('USER#' + sub, 'MEMBERSHIP'),
+    organization: id => get<Organization>(orgKey(id), 'PROFILE'),
     async approveIssuer(organizationId, name, subject, actorId) {
       const org = { pk: orgKey(organizationId), sk: 'PROFILE' }
       const member = { pk: 'USER#' + subject, sk: 'MEMBERSHIP' }
@@ -68,8 +113,10 @@ export function createAwsStore({
         ])
         return true
       } catch (error) {
-        if (error.name !== 'TransactionCanceledException') throw error
-        const [priorOrg, priorMember] = await Promise.all([get(org.pk, org.sk), get(member.pk, member.sk)])
+        if (!(error instanceof Error) || error.name !== 'TransactionCanceledException') throw error
+        const [priorOrg, priorMember] = await Promise.all([
+          get<Organization>(org.pk, org.sk), get<Membership>(member.pk, member.sk),
+        ])
         if (priorOrg?.verified && priorOrg.name === name && priorMember?.organizationId === organizationId &&
           priorMember.role === 'issuer' && priorMember.status === 'active') return true
         if (priorOrg || priorMember) return false
@@ -77,25 +124,26 @@ export function createAwsStore({
       }
     },
     async list(org) {
-      const references = await query(orgKey(org), 'DOC#', 100, true)
+      const references = await query<{ id: string }>(orgKey(org), 'DOC#', 100, true)
       if (!references.length) return []
-      const result = new Map()
-      let keys = references.map(item => docKey(item.id))
+      const result = new Map<string, DocumentRow>()
+      let keys: Item[] = references.map(item => docKey(item.id))
       for (let retry = 0; keys.length && retry < 5; retry++) {
         if (retry) await new Promise(resolve => setTimeout(resolve, 30 * 2 ** retry))
         const batch = await db.send(new BatchGetCommand({
           RequestItems: { [table]: { Keys: keys, ConsistentRead: true } },
         }))
-        for (const row of batch.Responses?.[table] ?? []) result.set(row.id, row)
+        for (const row of (batch.Responses?.[table] ?? []) as DocumentRow[]) result.set(row.id, row)
         keys = batch.UnprocessedKeys?.[table]?.Keys ?? []
       }
       if (keys.length) throw new Error('Unable to retrieve all documents')
-      return references.map(item => result.get(item.id)).filter(Boolean)
+      return references.map(item => result.get(item.id)).filter(row => row !== undefined)
     },
     async audit(id) {
-      return (await query('DOC#' + id, 'AUDIT#', 100)).map(item => item.event)
+      return (await query<{ event: AuditEvent }>('DOC#' + id, 'AUDIT#', 100)).map(item => item.event)
     },
     async readPdf(document) {
+      if (!document.s3Key) throw new Error('Document storage key is missing')
       return readObject(document.s3Key)
     },
     async reserveIssue(actor, key, document) {
@@ -105,8 +153,10 @@ export function createAwsStore({
         await db.send(new PutCommand({ TableName: table, Item: { pk, sk, document }, ConditionExpression: absent }))
         return document
       } catch (error) {
-        if (error.name !== 'ConditionalCheckFailedException') throw error
-        return (await get(pk, sk)).document
+        if (!(error instanceof Error) || error.name !== 'ConditionalCheckFailedException') throw error
+        const existing = await get<{ document: PendingDocument }>(pk, sk)
+        if (!existing) throw error
+        return existing.document
       }
     },
     async saveArtifact(id, pdf, digestHex) {
@@ -118,7 +168,9 @@ export function createAwsStore({
         }))
         return pdf
       } catch (error) {
-        if (error.$metadata?.httpStatusCode !== 412) throw error
+        const metadata = error instanceof Error && '$metadata' in error ? error.$metadata : undefined
+        if (!metadata || typeof metadata !== 'object' || !('httpStatusCode' in metadata) ||
+          metadata.httpStatusCode !== 412) throw error
         return readObject(key)
       }
     },
@@ -159,15 +211,17 @@ export function createAwsStore({
         if (!existing?.revoked_at) throw error
         return existing
       }
-      return loadDoc(id)
+      const document = await loadDoc(id)
+      if (!document) throw new Error('Revoked document is missing')
+      return document
     },
     async templates(org) {
-      return (await query(orgKey(org), 'VERSION#', 100, true)).map(item => item.template)
+      return (await query<{ template: Template }>(orgKey(org), 'VERSION#', 100, true)).map(item => item.template)
     },
     async template(org, id, version) {
       const pk = orgKey(org)
-      const target = version ?? (await get(pk, headKey(id)))?.version
-      return target && (await get(pk, templateKey(id, target)))?.template
+      const target = version ?? (await get<{ version: number }>(pk, headKey(id)))?.version
+      return target === undefined ? undefined : (await get<{ template: Template }>(pk, templateKey(id, target)))?.template
     },
     async saveTemplate(org, template, baseVersion) {
       const version = baseVersion + 1
@@ -180,7 +234,8 @@ export function createAwsStore({
         await transact([head, put({ pk, sk: templateKey(template.templateId, version), template: saved })])
         return saved
       } catch (error) {
-        if ((await get(pk, sk))?.version !== baseVersion && error.name === 'TransactionCanceledException') return null
+        if (error instanceof Error && error.name === 'TransactionCanceledException' &&
+          (await get<{ version: number }>(pk, sk))?.version !== baseVersion) return null
         throw error
       }
     },
@@ -195,18 +250,21 @@ export function createAwsStore({
         ])
         return batch
       } catch (error) {
-        const existing = await get(pk, sk)
+        const existing = await get<{ batchId: string }>(pk, sk)
         if (!existing) throw error
         const key = batchKey(existing.batchId)
-        return (await get(key.pk, key.sk)).batch
+        const record = await get<{ batch: Batch }>(key.pk, key.sk)
+        if (!record) throw error
+        return record.batch
       }
     },
     async batch(id) {
       const { pk, sk } = batchKey(id)
-      return (await get(pk, sk))?.batch
+      return (await get<{ batch: Batch }>(pk, sk))?.batch
     },
     async jobs(batchId) {
-      return (await query('BATCH#' + batchId, 'JOB#', 20)).map(item => ({ ...item.job, state: item.state }))
+      return (await query<{ job: Omit<BatchJob, 'state'>; state: BatchJob['state'] }>('BATCH#' + batchId, 'JOB#', 20))
+        .map(item => ({ ...item.job, state: item.state }))
     },
     async finishJob(batchId, rowId, state, result) {
       try {
@@ -219,7 +277,7 @@ export function createAwsStore({
           ExpressionAttributeNames: { '#state': 'state', '#result': name }, ExpressionAttributeValues: values,
         }))
       } catch (error) {
-        if (error.name !== 'ConditionalCheckFailedException') throw error
+        if (!(error instanceof Error) || error.name !== 'ConditionalCheckFailedException') throw error
       }
     },
   }

@@ -3,16 +3,31 @@
   "version": "0.1.0",
   "scripts": {
     "test": "node --test",
-    "api": "node --env-file-if-exists=.env server/index.js",
+    "api": "node --env-file-if-exists=.env server/index.ts",
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
-    "test:aws": "node scripts/aws-smoke.js"
+    "package:aws": "node scripts/package-aws.ts",
+    "test:aws": "node scripts/aws-smoke.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "build:amplify": "node scripts/build-amplify.ts",
+    "build:lambda": "tsc -p tsconfig.lambda.json"
   },
   "type": "module",
   "engines": {
     "node": ">=24"
   },
   "private": true,
+  "overrides": {
+    "@aws-amplify/graphql-docs-generator": {
+      "handlebars": "4.7.10"
+    },
+    "@graphql-codegen/plugin-helpers": {
+      "lodash": "4.18.1"
+    },
+    "@ardatan/relay-compiler": {
+      "immutable": "3.8.4"
+    }
+  },
   "dependencies": {
     "@astryxdesign/core": "^0.7.23",
     "@astryxdesign/theme-neutral": "^0.7.23",
@@ -42,10 +57,25 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@aws-amplify/backend": "^1.25.1",
+    "@aws-amplify/backend-cli": "^1.10.1",
     "@tailwindcss/vite": "^4.3.5",
+    "@types/aws-lambda": "^8.10.165",
+    "@types/css-tree": "^3.2.0",
+    "@types/express": "^5.0.6",
+    "@types/multer": "^2.3.0",
+    "@types/node": "^26.6.12",
+    "@types/papaparse": "^5.5.3",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "aws-cdk-lib": "^2.279.0",
+    "constructs": "^10.8.1",
+    "esbuild": "^0.28.2",
     "jsqr": "^1.4.0",
     "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
     "vite": "^8.4.2"
   }
 }

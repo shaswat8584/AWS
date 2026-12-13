@@ -2,11 +2,11 @@
 
 ## Implementation
 
-The [README](README.md) describes the running local architecture and the AWS implementation. The [SAM stack](infra/template.yaml) uses one DynamoDB table with typed key prefixes for organizations, membership, templates, document reservations, certificates, audit rows, batches and jobs. Document and audit writes use DynamoDB transactions. S3 PDF downloads are relayed through an authorized API endpoint. The dedicated single-issuance Lambda and the batch worker hold KMS signing permissions. AWS provisioning and live integration tests remain pending.
+The [README](README.md) describes the running local architecture and the AWS implementation. The [SAM stack](infra/template.yaml) uses one DynamoDB table with typed key prefixes for organizations, membership, templates, document reservations, certificates, audit rows, batches and jobs. Document and audit writes use DynamoDB transactions. S3 PDF downloads are relayed through an authorized API endpoint. The dedicated single-issuance Lambda and the batch worker hold KMS signing permissions. A new Amplify Gen 2 app can deploy the SAM stack and frontend from the same branch. The existing manual preview is a separate deployment.
 
 ## Technology decisions
 
-React + Vite, JavaScript, Tailwind CSS, Astryx by meta React Router if needed; Monaco editor (@monaco-editor/react); Handlebars or a restricted placeholder renderer; Node.js Lambda and AWS SDK v3; Puppeteer-core with compatible Chromium (e.g. @sparticuz/chromium or Lambda container image); qrcode; PapaParse for CSV. DynamoDB, private S3, Cognito, API Gateway HTTP API, KMS asymmetric signing key, SQS, Amplify Hosting, CloudWatch. Prefer simple modular code. Fabric.js drag-and-drop editor was considered but replaced by code studio for speed. No Flutter or MongoDB needed. Infrastructure as code via SAM or CDK is a proposed choice; pick one and document it. Do not provision paid resources without user approval.
+React + Vite, TypeScript, Tailwind CSS, Astryx by Meta, Monaco editor, a restricted placeholder renderer, Node.js Lambda and AWS SDK v3, Puppeteer-core with a Chromium Lambda layer, qrcode, and PapaParse. AWS infrastructure includes DynamoDB, private S3, Cognito, API Gateway HTTP API, an asymmetric KMS signing key, SQS, Amplify Hosting, and CloudWatch. Amplify Gen 2 uses CDK to deploy the SAM stack. Do not provision paid resources without user approval.
 
 ## Architecture and flows
 
@@ -36,4 +36,4 @@ Check region, Cognito, KMS asymmetric key permissions, Bedrock model access, SES
 
 ## Required frontend design system
 
-Use React + Vite (JavaScript), Tailwind CSS and Astryx by Meta as the requested UI library. Before installation, verify the official Astryx project, package name, license, React compatibility and Tailwind integration; do not invent package names or APIs. If unavailable or incompatible, report the blocker and request approval before substituting another component library. Use Astryx components where supported, Tailwind for layout and custom styling, and Monaco for code editing. Keep certificate HTML/CSS independent of dashboard styles. Build responsive, accessible interfaces with keyboard navigation, visible focus, loading/error/empty states and consistent design tokens.
+Use React + Vite (TypeScript), Tailwind CSS and Astryx by Meta as the requested UI library. Before installation, verify the official Astryx project, package name, license, React compatibility and Tailwind integration; do not invent package names or APIs. If unavailable or incompatible, report the blocker and request approval before substituting another component library. Use Astryx components where supported, Tailwind for layout and custom styling, and Monaco for code editing. Keep certificate HTML/CSS independent of dashboard styles. Build responsive, accessible interfaces with keyboard navigation, visible focus, loading/error/empty states and consistent design tokens.

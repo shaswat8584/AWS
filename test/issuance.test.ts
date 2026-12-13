@@ -1,22 +1,27 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import type { Server } from 'node:http'
+import { createRequire } from 'node:module'
 import { existsSync, mkdtempSync, rmSync, rmdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { decodePDFRawStream, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream } from 'pdf-lib'
-import jsQR from 'jsqr'
+import type { PDFPage } from 'pdf-lib'
 import puppeteer from 'puppeteer-core'
 import { createServer } from 'vite'
-import viteConfig from '../vite.config.js'
-import { createApp } from '../server/app.js'
-import { startLocalWorker } from '../server/bulk.js'
-import { findBrowser, localKeys } from '../server/local.js'
-import { renderPdf } from '../server/pdf.js'
-import { openStore } from '../server/store.js'
+import viteConfig, { apiProxy } from '../vite.config.ts'
+import { createApp } from '../server/app.ts'
+import { startLocalWorker } from '../server/bulk.ts'
+import { findBrowser, localKeys } from '../server/local.ts'
+import { renderPdf } from '../server/pdf.ts'
+import { openStore } from '../server/store.ts'
 
-function readEmbeddedQr(page) {
-  const resources = page.node.Resources().lookup(PDFName.of('XObject'), PDFDict)
+const jsQR: typeof import('jsqr').default = createRequire(import.meta.url)('jsqr')
+
+function readEmbeddedQr(page: PDFPage) {
+  const resources = page.node.Resources()?.lookupMaybe(PDFName.of('XObject'), PDFDict)
+  if (!resources) return null
   for (const key of resources.keys()) {
     const stream = resources.lookup(key)
     if (!(stream instanceof PDFRawStream) || stream.dict.get(PDFName.of('Subtype')) !== PDFName.of('Image')) continue
@@ -43,12 +48,13 @@ test('single issuance, PDF verification, and revocation', { timeout: 100_000 }, 
   const pdfPath = join(folder, 'certificate.pdf')
   const csvPath = join(folder, 'recipients.csv')
   const store = openStore(path)
-  let server
+  let server: Server | undefined
   t.after(async () => {
-    if (server?.listening) {
+    const listener = server
+    if (listener?.listening) {
       await new Promise(resolve => {
-        server.close(resolve)
-        server.closeAllConnections()
+        listener.close(resolve)
+        listener.closeAllConnections()
       })
     }
     store.close()
@@ -61,7 +67,7 @@ test('single issuance, PDF verification, and revocation', { timeout: 100_000 }, 
   const keys = localKeys(keyPath)
   assert.equal(localKeys(keyPath).publicKey.export({ type: 'spki', format: 'pem' }),
     keys.publicKey.export({ type: 'spki', format: 'pem' }))
-  const actors = new Map([
+  const actors: NonNullable<Parameters<typeof createApp>[0]['actors']> = new Map([
     ['north', { id: 'issuer-1', organizationId: 'north', issuer: 'Northlight Learning' }],
     ['south', { id: 'issuer-2', organizationId: 'south', issuer: 'Southlight Learning' }],
     ['administrator', { id: 'admin-1', role: 'platform-admin' }],
@@ -74,24 +80,26 @@ test('single issuance, PDF verification, and revocation', { timeout: 100_000 }, 
   })
   server = app.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  const base = 'http://127.0.0.1:' + server.address().port
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  const base = 'http://127.0.0.1:' + address.port
 
-  const call = (path, options) => fetch(base + path, options)
-  const issue = (token, details, key = 'issue-test') => call('/documents', {
+  const call = (path: string, options?: RequestInit) => fetch(base + path, options)
+  const issue = (token: string, details: object, key = 'issue-test') => call('/documents', {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'Idempotency-Key': key },
     body: JSON.stringify(details),
   })
-  const authorized = (token, method = 'GET') => ({ method, headers: { Authorization: 'Bearer ' + token } })
-  const post = (path, token, body, key) => call(path, {
+  const authorized = (token: string, method = 'GET') => ({ method, headers: { Authorization: 'Bearer ' + token } })
+  const post = (path: string, token: string, body: object, key?: string) => call(path, {
     method: 'POST', headers: {
       ...authorized(token).headers, 'Content-Type': 'application/json', ...(key && { 'Idempotency-Key': key }),
     }, body: JSON.stringify(body),
   })
-  const check = (id, pdf) => {
+  const check = (id: string, pdf: Uint8Array) => {
     const body = new FormData()
     body.set('documentId', id)
-    body.set('pdf', new Blob([pdf], { type: 'application/pdf' }), 'certificate.pdf')
+    body.set('pdf', new Blob([Uint8Array.from(pdf)], { type: 'application/pdf' }), 'certificate.pdf')
     return call('/verify/file', { method: 'POST', body })
   }
   const details = { recipientName: 'Avery Chen & Riley Stone '.repeat(4).trim(), eventName: 'Design Fundamentals Workshop' }
@@ -148,10 +156,10 @@ test('single issuance, PDF verification, and revocation', { timeout: 100_000 }, 
   assert.equal(revokedFile.status, 'revoked')
   assert.equal(revokedFile.integrity, 'authentic')
   const audit = await (await call(route + '/audit', authorized('north'))).json()
-  assert.deepEqual(audit.map(entry => entry.action), ['issued', 'revoked'])
+  assert.deepEqual(audit.map((entry: { action: string }) => entry.action), ['issued', 'revoked'])
   const reopened = openStore(path)
   try {
-    assert.ok(reopened.get(id).revoked_at)
+    assert.ok(reopened.get(id)?.revoked_at)
   } finally {
     reopened.close()
   }
@@ -192,7 +200,7 @@ test('single issuance, PDF verification, and revocation', { timeout: 100_000 }, 
     assert.equal(second.status, 201)
     assert.equal((await second.json()).version, 2)
     assert.equal((await post(route + '/versions', 'north', { ...draft, baseVersion: 1 })).status, 409)
-    assert.equal(store.template('north', saved.templateId, 1).name, saved.name)
+    assert.equal(store.template('north', saved.templateId, 1)?.name, saved.name)
     const invalidLayout = await (await post('/templates', 'north', {
       ...gallery, name: 'Oversized certificate', css: 'article { height: 9999px; }',
     })).json()
@@ -223,7 +231,8 @@ test('single issuance, PDF verification, and revocation', { timeout: 100_000 }, 
     assert.equal(progress.status, 'complete')
     assert.equal(progress.completed, 1)
     assert.equal(progress.failed, 1)
-    assert.equal((await (await call('/documents', authorized('north'))).json()).filter(doc => doc.recipientName === 'River, Alex').length, 1)
+    assert.equal((await (await call('/documents', authorized('north'))).json())
+      .filter((doc: { recipientName: string }) => doc.recipientName === 'River, Alex').length, 1)
   })
 
   await t.test('issuer and public verifier screens work in Chromium', async t => {
@@ -235,7 +244,7 @@ test('single issuance, PDF verification, and revocation', { timeout: 100_000 }, 
       configFile: false,
       server: {
         host: '127.0.0.1', port: 0, ws: false,
-        proxy: { '/api': { ...viteConfig.server.proxy['/api'], target: base } },
+        proxy: { '/api': { ...apiProxy, target: base } },
       },
     })
     t.after(() => vite.close())
@@ -243,13 +252,15 @@ test('single issuance, PDF verification, and revocation', { timeout: 100_000 }, 
     const chromium = await puppeteer.launch({ executablePath: browser, headless: true })
     t.after(() => chromium.close())
     const page = await chromium.newPage()
-    const origin = vite.resolvedUrls.local[0]
+    const origin = vite.resolvedUrls?.local[0]
+    assert.ok(origin)
     await page.goto(origin)
     await page.locator('input[name="token"]').fill('north')
     await page.locator('button ::-p-text(Sign in)').click()
     await page.locator('button ::-p-text(Template studio)').click()
     await page.waitForSelector('.monaco-editor')
     const sandbox = await page.waitForSelector('iframe[title="Certificate preview"]')
+    assert.ok(sandbox)
     assert.equal(await sandbox.evaluate(frame => frame.getAttribute('sandbox')), '')
     await page.locator('button ::-p-text(Save as new template)').click()
     await page.waitForFunction(() => [...document.querySelectorAll('main p[role="status"]')].some(node => node.textContent.includes('Saved Classic achievement')))
@@ -261,10 +272,12 @@ test('single issuance, PDF verification, and revocation', { timeout: 100_000 }, 
     await page.locator('input[name="certificateId"]').fill(id)
     await page.locator('button ::-p-text(Find certificate)').click()
     const lookup = await page.waitForSelector('ul[aria-label="Certificate lookup result"]')
+    assert.ok(lookup)
     assert.match(await lookup.evaluate(element => element.textContent), /Avery Chen/)
     await page.locator('button ::-p-text(Clear result)').click()
     await page.locator('button ::-p-text(Bulk issuance)').click()
     const csvInput = await page.waitForSelector('input[type="file"]')
+    assert.ok(csvInput)
     await csvInput.uploadFile(csvPath)
     await page.waitForFunction(() => document.querySelector('select[required]')?.value === 'recipientName')
     await page.locator('button ::-p-text(Queue certificates)').click()
@@ -276,8 +289,9 @@ test('single issuance, PDF verification, and revocation', { timeout: 100_000 }, 
 
     await page.goto(new URL('/verify/' + id, origin).href)
     const upload = await page.waitForSelector('input[type="file"]')
+    assert.ok(upload)
     await upload.uploadFile(pdfPath)
-    assert.deepEqual(await upload.evaluate(element => Array.from(element.files, file => file.name)), ['certificate.pdf'])
+    assert.deepEqual(await upload.evaluate(element => Array.from(element.files ?? [], file => file.name)), ['certificate.pdf'])
     await page.locator('button ::-p-text(Check PDF integrity)').click()
     const outcome = await page.waitForFunction(() =>
       [...document.querySelectorAll('main p[role="alert"], main p[role="status"]')]

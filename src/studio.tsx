@@ -1,22 +1,27 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Button } from '@astryxdesign/core/Button'
-import Editor, { loader } from '@monaco-editor/react'
+import { Editor, loader } from '@monaco-editor/react'
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.api.js'
 import 'monaco-editor/esm/vs/basic-languages/html/html.contribution.js'
 import 'monaco-editor/esm/vs/basic-languages/css/css.contribution.js'
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker.js?worker'
-import { read } from './api.js'
+import { errorMessage, read } from './api.ts'
+import { templateKey, type Template, type TemplateDraft } from './models.ts'
 
-globalThis.MonacoEnvironment = { getWorker: () => new EditorWorker() }
+Object.assign(globalThis, { MonacoEnvironment: { getWorker: () => new EditorWorker() } satisfies monaco.Environment })
 loader.config({ monaco })
 
-export const templateKey = template => `${template.templateId}:${template.version}`
+const languages = ['html', 'css'] as const
+type EditorLanguage = typeof languages[number]
 
-function CertificatePreview({ html }) {
-  const container = useRef(null)
+function CertificatePreview({ html }: { html: string }) {
+  const container = useRef<HTMLDivElement>(null)
   const [scale, setScale] = useState(1)
   useEffect(() => {
-    const observer = new ResizeObserver(([entry]) => setScale(Math.min(1, entry.contentRect.width / 1122)))
+    if (!container.current) return
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setScale(Math.min(1, entry.contentRect.width / 1122))
+    })
     observer.observe(container.current)
     return () => observer.disconnect()
   }, [])
@@ -26,27 +31,35 @@ function CertificatePreview({ html }) {
   </div>
 }
 
-export default function Studio({ token, templates, onSaved }) {
-  const [source, setSource] = useState(templates[0])
-  const [draft, setDraft] = useState(templates[0])
-  const [fieldList, setFields] = useState(templates[0].fields.join(', '))
-  const [language, setLanguage] = useState('html')
+interface StudioProps {
+  token: string
+  templates: Template[]
+  initialTemplate: Template
+  onSaved: (template: Template) => void
+}
+
+export default function Studio({ token, templates, initialTemplate, onSaved }: StudioProps) {
+  const [source, setSource] = useState<Template | null>(initialTemplate)
+  const [draft, setDraft] = useState<TemplateDraft>(initialTemplate)
+  const [fieldList, setFields] = useState(initialTemplate.fields.join(', '))
+  const [language, setLanguage] = useState<EditorLanguage>('html')
   const [preview, setPreview] = useState('')
   const [previewError, setPreviewError] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [prompt, setPrompt] = useState('')
   const [pending, setPending] = useState(false)
-  const fields = fieldList.split(',').map(field => field.trim()).filter(Boolean)
-  const body = { name: draft.name, html: draft.html, css: draft.css, fields }
-  const currentPreview = JSON.stringify(body)
+  const { name, html, css } = draft
+  const body = useMemo(() => ({
+    name, html, css, fields: fieldList.split(',').map(field => field.trim()).filter(Boolean),
+  }), [name, html, css, fieldList])
 
   useEffect(() => {
     const controller = new AbortController()
     const timer = setTimeout(async () => {
       try {
-        const { html } = await read('/templates/preview', {
-          method: 'POST', token, body: JSON.parse(currentPreview), signal: controller.signal,
+        const { html } = await read<{ html: string }>('/templates/preview', {
+          method: 'POST', token, body, signal: controller.signal,
         })
         if (!controller.signal.aborted) {
           setPreview(html)
@@ -55,7 +68,7 @@ export default function Studio({ token, templates, onSaved }) {
       } catch (error) {
         if (!controller.signal.aborted) {
           setPreview('')
-          setPreviewError(error.message)
+          setPreviewError(errorMessage(error))
         }
       }
     }, 350)
@@ -63,9 +76,9 @@ export default function Studio({ token, templates, onSaved }) {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [currentPreview, token])
+  }, [body, token])
 
-  const updateDraft = (next, template = next) => {
+  const updateDraft = (next: TemplateDraft, template: Template | null) => {
     setSource(template)
     setDraft(next)
     setFields(next.fields.join(', '))
@@ -73,35 +86,36 @@ export default function Studio({ token, templates, onSaved }) {
     setNotice('')
   }
 
-  async function save(asNew) {
+  async function save(asNew: boolean) {
+    if (!asNew && !source) return
     setPending(true)
     setError('')
     setNotice('')
     try {
-      const template = await read(asNew ? '/templates' : `/templates/${source.templateId}/versions`, {
+      const template = await read<Template>(asNew ? '/templates' : `/templates/${source?.templateId}/versions`, {
         token, method: 'POST', body: { ...body, baseVersion: source?.version },
       })
-      updateDraft(template)
+      updateDraft(template, template)
       onSaved(template)
       setNotice(`Saved ${template.name}, version ${template.version}.`)
     } catch (error) {
-      setError(error.message)
+      setError(errorMessage(error))
     } finally {
       setPending(false)
     }
   }
 
-  async function generate(event) {
+  async function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setPending(true)
     setError('')
     setNotice('')
     try {
-      const generated = await read('/templates/generate', { token, method: 'POST', body: { prompt } })
+      const generated = await read<TemplateDraft>('/templates/generate', { token, method: 'POST', body: { prompt } })
       updateDraft(generated, null)
       setNotice('Draft generated. Review the code and preview before saving.')
     } catch (error) {
-      setError(error.message)
+      setError(errorMessage(error))
     } finally {
       setPending(false)
     }
@@ -118,7 +132,10 @@ export default function Studio({ token, templates, onSaved }) {
     <div className="grid gap-4 md:grid-cols-3">
       <label className="label">Template gallery
         <select className="field" value={source ? templateKey(source) : ''} disabled={pending}
-          onChange={e => updateDraft(templates.find(template => templateKey(template) === e.target.value))}>
+          onChange={e => {
+            const template = templates.find(template => templateKey(template) === e.target.value)
+            if (template) updateDraft(template, template)
+          }}>
           {!source && <option value="" disabled>Generated draft</option>}
           {templates.map(template => <option value={templateKey(template)} key={templateKey(template)}>{template.name} · v{template.version}</option>)}
         </select>
@@ -133,26 +150,28 @@ export default function Studio({ token, templates, onSaved }) {
     <p className="text-sm text-[#3d6155]">Use placeholders such as {'{{recipient_name}}'} in text. Keep the verification QR image and {'{{certificate_id}}'} in the layout.</p>
     <div className="grid items-start gap-5 lg:grid-cols-2">
       <div>
-        <div className="mb-2 flex gap-3" aria-label="Editor language">
-          {['html', 'css'].map(option => <button key={option} type="button" aria-pressed={language === option}
-            className="rounded border border-[#a2b2aa] px-3 py-1 font-semibold aria-pressed:bg-[#e7eee2]"
+        <div className="mb-2.5 flex gap-2" aria-label="Editor language">
+          {languages.map(option => <button key={option} type="button" aria-pressed={language === option}
+            className="rounded-lg border border-[#b5c2bb] bg-white px-3.5 py-1.5 text-xs font-semibold tracking-wide transition-colors hover:bg-[#f6f6f0] aria-pressed:border-[#143e33] aria-pressed:bg-[#143e33] aria-pressed:text-white"
             onClick={() => setLanguage(option)}>{option.toUpperCase()}</button>)}
         </div>
-        <Editor height="360px" path={'certificate.' + language} language={language} value={draft[language]}
-          onChange={value => setDraft(previous => ({ ...previous, [language]: value ?? '' }))}
-          options={{
-            ariaLabel: `Certificate ${language.toUpperCase()} code`, readOnly: pending, automaticLayout: true,
-            minimap: { enabled: false }, wordWrap: 'on', tabFocusMode: true,
-          }} />
+        <div className="overflow-hidden rounded-lg border border-[#b5c2bb]">
+          <Editor height="360px" path={'certificate.' + language} language={language} value={draft[language]}
+            onChange={value => setDraft(previous => ({ ...previous, [language]: value ?? '' }))}
+            options={{
+              ariaLabel: `Certificate ${language.toUpperCase()} code`, readOnly: pending, automaticLayout: true,
+              minimap: { enabled: false }, wordWrap: 'on', tabFocusMode: true,
+            }} />
+        </div>
       </div>
       <div>
-        <h3 className="mb-2 font-semibold">Live preview</h3>
-        {previewError && <p role="alert" className="rounded-lg bg-amber-100 p-3">{previewError}</p>}
+        <h3 className="mb-2.5 text-sm font-semibold text-[#1d4036]">Live preview</h3>
+        {previewError && <p role="alert" className="alert-error">{previewError}</p>}
         {preview && <CertificatePreview html={preview} />}
       </div>
     </div>
-    {error && <p role="alert">{error}</p>}
-    {notice && <p role="status">{notice}</p>}
+    {error && <p role="alert" className="alert-error">{error}</p>}
+    {notice && <p role="status" className="alert-status">{notice}</p>}
     <div className="flex flex-wrap gap-3">
       <Button label="Save as new template" variant="primary" clickAction={() => save(true)} isDisabled={pending} />
       {source && !['achievement', 'recognition'].includes(source.templateId) &&

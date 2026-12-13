@@ -31,3 +31,7 @@ Suggested six-hour/four-person split (unconfirmed): frontend/editor; backend/aut
 - [x] Document setup, architecture, tests, deployment and cleanup.
 - [ ] Obtain approval and deploy the AWS stack and Amplify frontend.
 - [ ] Run the live AWS smoke test, validate the configured Bedrock model, and demonstrate a QR scan on another device.
+- [x] Verify that the custom Certify domain and Amplify preview can open Cognito sign-in and reach the public verification API.
+- [x] Migrate the frontend, backend, runtime scripts, and tests to TypeScript with strict type checking.
+- [x] Define a full-stack Amplify Gen 2 build using the Certify SAM services and generated frontend settings.
+- [ ] Connect the development Git branch, deploy the full-stack app and run the authorized live smoke test before switching the custom domain.

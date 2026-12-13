@@ -15,13 +15,13 @@ export function findBrowser(configuredPath = process.env.CERTIFY_BROWSER_PATH) {
   return browser
 }
 
-export function localKeys(path) {
+export function localKeys(path: string) {
   if (!existsSync(path)) {
     const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
     try {
       writeFileSync(path, privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600, flag: 'wx' })
     } catch (error) {
-      if (error.code !== 'EEXIST') throw error
+      if (!(error instanceof Error) || !('code' in error) || error.code !== 'EEXIST') throw error
     }
   }
   const privateKey = createPrivateKey(readFileSync(path))

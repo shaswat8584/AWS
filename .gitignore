@@ -5,3 +5,6 @@ dist/
 .env.local
 .aws-sam/
 samconfig.toml
+amplify_outputs.json
+.amplify/
+cdk.out/
